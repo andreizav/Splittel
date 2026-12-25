@@ -88,7 +88,9 @@ export function BillScreen({ id }: { id: string }) {
         <button type="button" class="round" aria-label={t.toStart} onClick={() => go({ name: "home" })}>
           <Icon name="back" />
         </button>
-        <h1 dir="auto">{bill.title || t.dishes}</h1>
+        <h1>
+          <bdi>{bill.title || t.dishes}</bdi>
+        </h1>
         <button type="button" class="round" aria-label={t.menu} onClick={() => setOpen("menu")}>
           <Icon name="more" />
         </button>
@@ -117,7 +119,7 @@ export function BillScreen({ id }: { id: string }) {
                   }}
                 >
                   <Avatar name={name} index={i} small />
-                  <span dir="auto">{name}</span>
+                  <bdi>{name}</bdi>
                   {me && sameName(name, me) && <small>{t.you}</small>}
                 </button>
               ))}
@@ -329,8 +331,8 @@ function Dish(props: {
       <button type="button" class="row" aria-pressed={mine > 0} onClick={() => props.onMark(mine > 0 ? 0 : 1)}>
         <span class="tick">{mine > 0 && <Icon name="check" size={18} />}</span>
         <span class="grow">
-          <span dir="auto">
-            {item.name}
+          <span>
+            <bdi>{item.name}</bdi>
             {item.qty > 1 && <small> × {item.qty}</small>}
           </span>
           {item.claims.length > 0 && (
@@ -377,7 +379,9 @@ function Result(props: {
             <button type="button" class="row" onClick={() => props.onPerson(p.name)}>
               <Avatar name={p.name} index={i} />
               <span class="grow">
-                <strong dir="auto">{p.name}</strong>
+                <strong>
+                  <bdi>{p.name}</bdi>
+                </strong>
                 {props.me && sameName(p.name, props.me) && <small>{t.you}</small>}
               </span>
               <strong class="price">{money(p.total)}</strong>
@@ -453,8 +457,8 @@ function PersonSheet(props: {
         {person.lines.length === 0 && <li>{t.nobody}</li>}
         {person.lines.map((line) => (
           <li key={line.id}>
-            <span class="grow" dir="auto">
-              {bill.items.find((i) => i.id === line.id)?.name}
+            <span class="grow">
+              <bdi>{bill.items.find((i) => i.id === line.id)?.name}</bdi>
             </span>
             <span class="price">{money(line.amount)}</span>
           </li>
@@ -495,7 +499,7 @@ function WhoSheet(props: { bill: Bill; onPick: (name: string) => void; onClose: 
           {props.bill.people.map((name, i) => (
             <button type="button" key={name} onClick={() => props.onPick(name)}>
               <Avatar name={name} index={i} small />
-              <span dir="auto">{name}</span>
+              <bdi>{name}</bdi>
             </button>
           ))}
         </div>

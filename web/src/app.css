@@ -565,6 +565,13 @@ button.card.row {
   font-size: 1.1875rem;
   font-weight: 700;
 }
+/* A name in the other direction stays on the side of the dishes. */
+[dir="ltr"] .receipt .title {
+  text-align: left;
+}
+[dir="rtl"] .receipt .title {
+  text-align: right;
+}
 .receipt .title::placeholder {
   color: var(--soft);
   opacity: 1;
@@ -670,7 +677,7 @@ button.card.row {
 [dir="rtl"] .people button {
   padding: 0.25rem 0.625rem 0.25rem 1rem;
 }
-.people span[dir] {
+.people bdi {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

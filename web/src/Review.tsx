@@ -159,8 +159,8 @@ export function Review(props: { bill?: Bill; onSave?: (edit: BillEdit) => void; 
             {draft.items.map((item, i) => (
               <li key={i}>
                 <button type="button" class="row line" onClick={() => setOpen(i)}>
-                  <span class="grow" dir="auto">
-                    {item.name}
+                  <span class="grow">
+                    <bdi>{item.name}</bdi>
                     {item.qty > 1 && <small> × {item.qty}</small>}
                   </span>
                   <span class="price">{money(item.price)}</span>

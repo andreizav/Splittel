@@ -89,7 +89,9 @@ export function Home() {
                   <li key={bill.id}>
                     <button type="button" class="row" onClick={() => go({ name: "bill", id: bill.id })}>
                       <span class="grow">
-                        <strong dir="auto">{bill.title || t.dishes}</strong>
+                        <strong>
+                          <bdi>{bill.title || t.dishes}</bdi>
+                        </strong>
                         <small>{day(bill.createdAt, lang)}</small>
                       </span>
                       <span class="end">
