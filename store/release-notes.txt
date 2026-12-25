@@ -1,0 +1,9 @@
+<en-US>
+First version: a photo of the receipt, a link for friends, and everyone sees their share.
+</en-US>
+<ru-RU>
+Первая версия: фото чека, ссылка друзьям, и каждый видит свою сумму.
+</ru-RU>
+<iw-IL>
+גרסה ראשונה: תמונה של הקבלה, קישור לחברים, וכל אחד רואה את הסכום שלו.
+</iw-IL>
