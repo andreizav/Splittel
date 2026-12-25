@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Response } from "express";
 import { createRemoteJWKSet, jwtVerify, SignJWT } from "jose";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
@@ -103,7 +103,6 @@ export interface SplittelOAuthOptions {
   issuerUrl: string;
   audience: string;
   jwtSecret: string;
-  uiActionSecret: string;
   jwksUri?: string;
 }
 
@@ -133,12 +132,13 @@ export class SplittelOAuthProvider implements OAuthServerProvider {
         ? params.scopes
         : [...SPLITTEL_SCOPES];
 
-    const subject = `user_${client.client_id}`;
+    // Every linked account is a person of its own: all users of a chat share one client_id.
+    const subject = `user_${randomUUID()}`;
     this.authCodes.set(code, {
       code,
       clientId: client.client_id,
       subject,
-      email: `${client.client_id}@users.splittel.app`,
+      email: `${subject}@users.splittel.app`,
       name: client.client_name ?? "Splittel User",
       codeChallenge: params.codeChallenge,
       redirectUri: params.redirectUri,
@@ -402,20 +402,5 @@ export class SplittelOAuthProvider implements OAuthServerProvider {
   ): Promise<void> {
     this.revokedTokens.add(request.token);
     this.refreshTokens.delete(request.token);
-  }
-
-  signUiActionToken(billId: string): string {
-    return createHmac("sha256", this.opts.uiActionSecret)
-      .update(`splittel:ui:settle:${billId}`)
-      .digest("hex");
-  }
-
-  verifyUiActionToken(billId: string, candidateToken: string): boolean {
-    if (!billId || !candidateToken) return false;
-    const expected = this.signUiActionToken(billId);
-    const a = Buffer.from(expected, "utf-8");
-    const b = Buffer.from(candidateToken, "utf-8");
-    if (a.length !== b.length) return false;
-    return timingSafeEqual(a, b);
   }
 }

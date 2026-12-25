@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-alpine AS builder
+FROM node:24-alpine AS builder
 
 RUN apk add --no-cache openssl && corepack enable && corepack prepare pnpm@latest --activate
 WORKDIR /app
@@ -11,9 +11,11 @@ RUN pnpm install --frozen-lockfile
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY web ./web
+COPY scripts ./scripts
 RUN pnpm run build && pnpm prune --prod
 
-FROM node:22-alpine AS runner
+FROM node:24-alpine AS runner
 RUN apk add --no-cache openssl dumb-init libstdc++
 WORKDIR /app
 
@@ -23,15 +25,13 @@ ENV NODE_ENV=production \
     HTTPS_ENABLED=false \
     TRUST_PROXY=true \
     DATABASE_URL=postgresql://postgres:postgrespassword@localhost:5432/splittel \
-    REDIS_URL=redis://localhost:6379 \
-    QDRANT_URL=http://localhost:6333
+    REDIS_URL=redis://localhost:6379
 
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 COPY connected-app-manifest.json ./
-COPY scripts ./scripts
 
 USER node
 EXPOSE 8080

@@ -1,7 +1,5 @@
 allowBuilds:
   esbuild: true
-  '@parcel/watcher': true
-  '@tailwindcss/oxide': true
   sharp: true
   tesseract.js: true
   '@prisma/client': true

@@ -10,6 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { loadConfig } from "../src/config/env.js";
 import { createSplittelRuntime, type SplittelRuntime } from "../src/app.js";
+import { computeSplit, type Bill } from "../src/core/bill.js";
 import { ensureTlsCredentials } from "../src/utils/devTls.js";
 import {
   SPLITTEL_APP_DESCRIPTION,
@@ -190,7 +191,10 @@ describe("@Splittel Comprehensive Remote MCP Specification Suite", () => {
       .set("Authorization", `Bearer ${tokenRes.body.access_token as string}`)
       .expect(200);
 
-    expect(userInfoRes.body.email_verified).toBe(true);
+    expect(userInfoRes.body.email_verified).toBe(false);
+    // Everybody who links an account comes with the same client_id, so it must not be the person.
+    expect(userInfoRes.body.sub).toMatch(/^user_[0-9a-f-]{36}$/);
+    expect(userInfoRes.body.sub).not.toContain(clientId);
   });
 
   it("supports Free Tier (Zero-Auth) anonymous calculation while requiring Account Linking on settle_up_action & account endpoints", async () => {
@@ -367,7 +371,22 @@ describe("@Splittel Comprehensive Remote MCP Specification Suite", () => {
     ).bill;
     // Subtotal 3600 + tax 180 + tip 360 = 4140
     expect(bill.grand_total).toBe(4140);
-    expect(bill.share_url).toContain(`/ui/bill-board?bill_id=${bill.bill_id}`);
+    expect(bill.share_url).toBe(`${httpsBaseUrl}/b/${bill.bill_id}`);
+
+    // The same bill opens by the link, with the same money, and the widget may edit it
+    const meta = splitRes._meta as { app_bill: Bill; app_bill_key: string };
+    expect(computeSplit(meta.app_bill).total).toBe(414000);
+    expect(computeSplit(meta.app_bill).people.map((p) => p.name)).toEqual(["Я", "Саша"]);
+    expect(JSON.stringify([splitRes.content, splitRes.structuredContent])).not.toContain(
+      meta.app_bill_key
+    );
+    const page = await request(runtime.app).get(`/b/${bill.bill_id}`).expect(200);
+    expect(page.text).toContain("Бутылка вина");
+    await request(runtime.app)
+      .post(`/api/bills/${bill.bill_id}/ops`)
+      .set("X-Bill-Key", meta.app_bill_key)
+      .send({ type: "edit", edit: { tipPercent: 12 } })
+      .expect(200);
 
     // Verify bill was automatically saved to Account-Linked history
     const historyRes = await request(runtime.app)
@@ -382,9 +401,10 @@ describe("@Splittel Comprehensive Remote MCP Specification Suite", () => {
     });
     const html = uiResource.contents[0]?.text ?? "";
     expect(uiResource.contents[0]?.mimeType).toBe("text/html;profile=mcp-app");
-    expect(html).toContain("Itemized Check Matrix");
-    expect(html).toContain('data-tip-preset="15"');
-    expect(html).toContain("Pay via Link / SBP QR");
+    expect(html).toContain('<div id="app">');
+    expect(html).toContain(`"apiBase":"${httpsBaseUrl}"`);
+    // Self-contained: the frame of a chat has no address of its own.
+    expect(html).not.toMatch(/<script[^>]+src=|<link[^>]+href="\//);
 
     // Tool 2: calculate_group_balance
     const groupRes = await client.callTool({
@@ -414,11 +434,13 @@ describe("@Splittel Comprehensive Remote MCP Specification Suite", () => {
     });
     const paymentCards = (
       cardsRes.structuredContent as {
-        payment_cards: Array<{ links: { sbp_url: string; stripe_payment_url: string } }>;
+        payment_cards: Array<{ links: { splittel_pay_url: string } }>;
       }
     ).payment_cards;
     expect(paymentCards).toHaveLength(2);
-    expect(paymentCards[0]!.links.sbp_url).toContain("https://qr.nspk.ru/");
+    const payPath = new URL(paymentCards[0]!.links.splittel_pay_url).pathname;
+    const payPage = await request(runtime.app).get(payPath).set("Accept", "text/html").expect(200);
+    expect(payPage.text).toContain("2000.00");
 
     // Tool 4: settle_up_action (PAID -> CANCELLED)
     const txnId = bill.people_shares[0]!.transaction_id;
@@ -475,37 +497,16 @@ describe("@Splittel Comprehensive Remote MCP Specification Suite", () => {
     expect(fxBill.grand_total).toBe(66);
     expect(fxBill.settlement_grand_total).toBe(6930);
 
-    const fxUiResource = await client.readResource({
-      uri: SPLITTEL_UI_RESOURCE_URI,
+    const unknown = await client.callTool({
+      name: "settle_up_action",
+      arguments: { transaction_id: "txn_nobody_made", status: "PAID" },
     });
-    expect(fxUiResource.contents[0]?.text ?? "").toContain("bill-settlement-total");
+    expect(unknown.isError).toBe(true);
 
     await client.close();
   });
 
-  it("supports Scenario B & C interactive dish toggling, tip pills, and SSE transport", async () => {
-    const bills = Array.from((runtime.store as any).bills.values()) as any[];
-    const latestBill = bills[bills.length - 1]!;
-
-    // Scenario C: Friend opens shared group link and updates dish assignments + 15% tip without login
-    const patchRes = await request(runtime.app)
-      .patch(`/api/bills/${encodeURIComponent(latestBill.bill_id)}/state`)
-      .send({
-        tip_percentage: 15,
-        assignments: {
-          [latestBill.people[0]!]: [latestBill.raw_items[0]!.item_name],
-        },
-      })
-      .expect(200);
-
-    expect(patchRes.body.bill.tip_percentage).toBe(15);
-
-    const boardRes = await request(runtime.app)
-      .get(`/ui/bill-board?bill_id=${encodeURIComponent(latestBill.bill_id)}&theme=dark`)
-      .expect(200);
-    expect(boardRes.text).toContain('closedby="any"');
-    expect(boardRes.text).toContain("Pay via Link / SBP QR");
-
+  it("supports the SSE transport", async () => {
     // Verify SSE /sse endpoint
     const sseChunk = await new Promise<string>((resolveSse, rejectSse) => {
       const req = https.get(`${httpsBaseUrl}/sse`, (res) => {
@@ -526,59 +527,5 @@ describe("@Splittel Comprehensive Remote MCP Specification Suite", () => {
     });
 
     expect(sseChunk).toContain("/messages?sessionId=");
-  });
-
-  it("supports receipt parsing and direct bill creation from the web UI", async () => {
-    // 1. Parse receipt text
-    const parseRes = await request(runtime.app)
-      .post("/api/receipts/parse")
-      .send({
-        text: "Пиццерия Неаполь\nПицца Маргарита 650\nКола 200\nНДС 20% 120",
-      })
-      .expect(200);
-
-    expect(parseRes.body.parsed.title).toBe("Пиццерия Неаполь");
-    expect(parseRes.body.parsed.items).toHaveLength(2);
-    expect(parseRes.body.parsed.taxAmount).toBe(120);
-
-    // 2. Direct creation of a new bill from UI modal
-    const createRes = await request(runtime.app)
-      .post("/api/bills/new")
-      .send({
-        title: "Пиццерия Неаполь",
-        currency: "RUB",
-        tip_percentage: 10,
-        tax_amount: 120,
-        people: ["Я", "Дима"],
-        raw_items: [
-          { item_name: "Пицца Маргарита", price: 650, quantity: 1 },
-          { item_name: "Кола", price: 200, quantity: 1 },
-        ],
-      })
-      .expect(200);
-
-    expect(createRes.body.success).toBe(true);
-    expect(createRes.body.bill.title).toBe("Пиццерия Неаполь");
-    // Subtotal: 850 + tax 120 + tip 85 = 1055
-    expect(createRes.body.bill.grand_total).toBe(1055);
-    expect(createRes.body.uiActionToken).toBeDefined();
-
-    // Verify it is served at /ui/bill-board with mobile-first camera UX & zero mock data
-    const uiRes = await request(runtime.app)
-      .get(`/ui/bill-board?bill_id=${createRes.body.bill.bill_id}`)
-      .expect(200);
-    expect(uiRes.text).toContain(
-      '<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">'
-    );
-    expect(uiRes.text).toContain('id="receipt-file-input"');
-    expect(uiRes.text).toContain('name="receipt_photo"');
-    expect(uiRes.text).toContain('accept="image/*"');
-    expect(uiRes.text).toContain('capture="environment"');
-    expect(uiRes.text).toContain("Сканировать чек 📷");
-    expect(uiRes.text).toContain("new-bill-dialog");
-    expect(uiRes.text).toContain("Пиццерия Неаполь");
-    expect(uiRes.text).not.toContain("Вставить пример");
-    expect(uiRes.text).not.toContain("Bistro Gusto");
-    expect(uiRes.text).not.toContain("Ужин с друзьями");
   });
 });

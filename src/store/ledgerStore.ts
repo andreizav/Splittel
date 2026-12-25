@@ -3,7 +3,6 @@ import {
   anonymizeReceiptForIndex,
   toPriceCentsBigInt,
 } from "../domain/anonymizer.js";
-import { parseAndSplitBill } from "../domain/billSplitter.js";
 import {
   extractCategoriesFromItems,
   queryNearbyBenchmarksPostGis,
@@ -41,7 +40,7 @@ export class LedgerStore {
   constructor(
     private readonly options: {
       databaseUrl?: string;
-      driver?: "auto" | "postgres" | "r2" | "memory";
+      driver?: "auto" | "postgres" | "memory";
       strict?: boolean;
       publicBaseUrl?: string;
       redisSync?: RedisBillSync;
@@ -80,7 +79,7 @@ export class LedgerStore {
   async initialize(): Promise<"postgres" | "memory"> {
     const driver = this.options.driver ?? "auto";
     const strictPostgres =
-      Boolean(this.options.strict) || driver === "postgres" || driver === "r2";
+      Boolean(this.options.strict) || driver === "postgres";
 
     if (driver === "memory") {
       if (this.options.strict) {
@@ -94,7 +93,7 @@ export class LedgerStore {
     if (!this.options.databaseUrl?.trim()) {
       if (strictPostgres) {
         throw new Error(
-          "LedgerStore initialization failed: DATABASE_URL is required in production, postgres, or r2 mode."
+          "LedgerStore initialization failed: DATABASE_URL is required in production and postgres mode."
         );
       }
       return "memory";
@@ -252,6 +251,19 @@ export class LedgerStore {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
         `);
+        // The privacy policy promises it: bills made in a chat without an account live 90 days.
+        await client.query(`
+          DELETE FROM splittel_transactions t
+          WHERE t.updated_at < NOW() - INTERVAL '90 days'
+            AND NOT EXISTS (
+              SELECT 1 FROM splittel_bills b WHERE b.bill_id = t.bill_id AND b.owner_sub IS NOT NULL
+            );
+          DELETE FROM debt_settlements s USING bills b
+          WHERE s.bill_id = b.id AND b.organizer_user_id IS NULL
+            AND s.created_at < NOW() - INTERVAL '90 days';
+          DELETE FROM splittel_bills
+          WHERE owner_sub IS NULL AND updated_at < NOW() - INTERVAL '90 days';
+        `);
       } finally {
         client.release();
       }
@@ -321,11 +333,6 @@ export class LedgerStore {
     bill: ParsedBillBoard,
     options: { recordReceiptItems?: boolean } = {}
   ): Promise<void> {
-    // Strictly forbid storing raw base64 / data URIs in DB — only HTTPS CDN URLs allowed
-    if (bill.image_url && !/^https?:\/\//i.test(bill.image_url)) {
-      bill.image_url = null;
-    }
-
     this.saveBillSync(bill);
 
     if (this.options.redisSync) {
@@ -338,14 +345,13 @@ export class LedgerStore {
 
       // 1. Upsert into normalized `bills` table
       const billRow = await this.pgPool.query<{ id: string }>(
-        `INSERT INTO bills (external_bill_id, created_at, total_amount, currency, status, organizer_user_id, image_url)
-         VALUES ($1, $2::timestamptz, $3::bigint, $4, $5::bill_status, $6, $7)
+        `INSERT INTO bills (external_bill_id, created_at, total_amount, currency, status, organizer_user_id)
+         VALUES ($1, $2::timestamptz, $3::bigint, $4, $5::bill_status, $6)
          ON CONFLICT (external_bill_id) DO UPDATE SET
            total_amount = EXCLUDED.total_amount,
            currency = EXCLUDED.currency,
            status = EXCLUDED.status,
-           organizer_user_id = COALESCE(EXCLUDED.organizer_user_id, bills.organizer_user_id),
-           image_url = COALESCE(EXCLUDED.image_url, bills.image_url)
+           organizer_user_id = COALESCE(EXCLUDED.organizer_user_id, bills.organizer_user_id)
          RETURNING id`,
         [
           bill.bill_id,
@@ -354,7 +360,6 @@ export class LedgerStore {
           bill.currency,
           billStatus,
           bill.owner_sub ?? null,
-          bill.image_url ?? null,
         ]
       );
 
@@ -427,10 +432,7 @@ export class LedgerStore {
           ).toString();
           const dbStatus: "PENDING" | "PAID" =
             share.status === "PAID" ? "PAID" : "PENDING";
-          const paymentLink =
-            share.payment.sbp_link ||
-            share.payment.stripe_link ||
-            share.payment.pay_url;
+          const paymentLink = share.payment.pay_url;
 
           await this.pgPool.query(
             `INSERT INTO debt_settlements (
@@ -514,92 +516,21 @@ export class LedgerStore {
     return undefined;
   }
 
-  /**
-   * Recomputes a bill's splits under an atomic Redis lock (`bill:lock:{bill_id}`),
-   * updates the 24h Redis state cache (`bill:state:{bill_id}`), persists to PostgreSQL,
-   * and broadcasts the live update over Redis Pub/Sub to all connected iframe clients.
-   */
-  async updateBillInteractiveState(
-    billId: string,
-    updates: {
-      assignments?: Record<string, string[]>;
-      tip_percentage?: number;
-      currency?: string;
-      settlement_currency?: string;
-      exchange_rate?: number;
+  /** Erases a bill made in a chat together with the names in it. */
+  async forgetBill(billId: string): Promise<void> {
+    this.bills.delete(billId);
+    for (const [id, txn] of this.transactions) {
+      if (txn.bill_id === billId) this.transactions.delete(id);
     }
-  ): Promise<ParsedBillBoard | undefined> {
-    const runUpdate = async (): Promise<ParsedBillBoard | undefined> => {
-      const current = await this.getBill(billId);
-      if (!current) return undefined;
-
-      const existingStatuses = new Map<
-        string,
-        { status: TransactionStatus; settled_at?: string; settled_by?: string }
-      >();
-      for (const share of current.people_shares) {
-        existingStatuses.set(share.person.trim().toLowerCase(), {
-          status: share.status,
-          settled_at: share.settled_at,
-          settled_by: share.settled_by,
-        });
-      }
-
-      const nextCurrency = updates.currency ?? current.currency;
-      const nextSettlementCurrency =
-        updates.settlement_currency ??
-        (updates.currency ? nextCurrency : current.settlement_currency);
-
-      let nearbyBenchmarks: NearbyRestaurantBenchmark[] | undefined;
-      if (current.geo_location) {
-        nearbyBenchmarks = await this.queryNearbyBenchmarks({
-          lat: current.geo_location.lat,
-          lng: current.geo_location.lng,
-          currency: nextCurrency,
-          items: current.raw_items,
-          excludeRestaurantName: current.title,
-        });
-      }
-
-      const recomputed = await parseAndSplitBill({
-        billId: current.bill_id,
-        title: current.title,
-        currency: nextCurrency,
-        settlement_currency: nextSettlementCurrency,
-        exchange_rate: updates.exchange_rate ?? current.exchange_rate,
-        ownerSub: current.owner_sub,
-        image_url: current.image_url,
-        geo_location: current.geo_location,
-        nearbyBenchmarks,
-        baseUrl: this.options.publicBaseUrl ?? "https://localhost:3443",
-        raw_items: current.raw_items.map((i) => ({
-          item_name: i.item_name,
-          price: i.price,
-          quantity: i.quantity,
-        })),
-        people: current.people,
-        assignments: updates.assignments ?? current.assignments,
-        tip_percentage: updates.tip_percentage ?? current.tip_percentage,
-        tax_amount: current.tax_amount,
-        existingStatuses,
-      });
-
-      await this.saveBill(recomputed, { recordReceiptItems: false });
-
-      if (this.options.redisSync) {
-        await this.options.redisSync.publishBillUpdate(
-          recomputed,
-          "bill_state_updated"
-        );
-      }
-
-      return recomputed;
-    };
-
-    if (this.options.redisSync) {
-      return this.options.redisSync.withBillLock(billId, runUpdate);
+    await this.options.redisSync?.forgetBillState(billId);
+    if (this.pgActive && this.pgPool) {
+      await this.pgPool.query(`DELETE FROM splittel_transactions WHERE bill_id = $1`, [billId]);
+      await this.pgPool.query(
+        `DELETE FROM debt_settlements WHERE bill_id IN (SELECT id FROM bills WHERE external_bill_id = $1)`,
+        [billId]
+      );
+      await this.pgPool.query(`DELETE FROM splittel_bills WHERE bill_id = $1`, [billId]);
     }
-    return runUpdate();
   }
 
   async savePaymentCards(cards: PaymentCard[]): Promise<void> {
@@ -654,21 +585,10 @@ export class LedgerStore {
     targetStatus: "PAID" | "CANCELLED",
     actor = "user"
   ): Promise<SettleResult> {
-    let existing = await this.getTransaction(transactionId);
+    const existing = await this.getTransaction(transactionId);
     const now = new Date().toISOString();
 
-    if (!existing) {
-      existing = {
-        transaction_id: transactionId,
-        kind: "manual",
-        debtor: "Participant",
-        creditor: "Group Ledger",
-        amount: 0,
-        currency: "RUB",
-        status: "PENDING",
-        created_at: now,
-      };
-    }
+    if (!existing) throw new Error(`Transaction not found: ${transactionId}`);
 
     const previousStatus = existing.status;
     const updatedTxn: TransactionRecord = {
@@ -766,113 +686,6 @@ export class LedgerStore {
       }
     }
     return list.sort((a, b) => b.created_at.localeCompare(a.created_at));
-  }
-
-  /**
-   * Interactive Co-Claiming: allows any participant viewing the bill to tap and toggle dish claims.
-   * Recalculates all shares, taxes, and tips dynamically using proportional allocation.
-   */
-  async claimDishOnBill(params: {
-    billId: string;
-    itemIdOrIndex: string | number;
-    userId: string;
-    userName: string;
-    action?: "toggle" | "claim" | "unclaim";
-  }): Promise<ParsedBillBoard | undefined> {
-    const bill = await this.getBill(params.billId);
-    if (!bill) return undefined;
-
-    const items = [...bill.raw_items];
-    let targetIdx = -1;
-    if (typeof params.itemIdOrIndex === "number") {
-      targetIdx = params.itemIdOrIndex;
-    } else {
-      targetIdx = items.findIndex(
-        (it, idx) =>
-          it.item_id === params.itemIdOrIndex ||
-          `item_${idx + 1}` === params.itemIdOrIndex ||
-          it.item_name.trim().toLowerCase() === String(params.itemIdOrIndex).trim().toLowerCase()
-      );
-    }
-
-    if (targetIdx < 0 || targetIdx >= items.length) {
-      return undefined;
-    }
-
-    const targetItem = { ...items[targetIdx]! };
-    const currentClaimants = Array.isArray(targetItem.claimedBy)
-      ? [...targetItem.claimedBy]
-      : [];
-
-    const existingClaimIdx = currentClaimants.findIndex(
-      (c) =>
-        c.userId === params.userId ||
-        c.userName.toLowerCase() === params.userName.toLowerCase()
-    );
-
-    const action = params.action ?? "toggle";
-    if (action === "toggle") {
-      if (existingClaimIdx >= 0) {
-        currentClaimants.splice(existingClaimIdx, 1);
-      } else {
-        currentClaimants.push({
-          userId: params.userId,
-          userName: params.userName.trim(),
-          claimedAt: new Date().toISOString(),
-        });
-      }
-    } else if (action === "claim" && existingClaimIdx < 0) {
-      currentClaimants.push({
-        userId: params.userId,
-        userName: params.userName.trim(),
-        claimedAt: new Date().toISOString(),
-      });
-    } else if (action === "unclaim" && existingClaimIdx >= 0) {
-      currentClaimants.splice(existingClaimIdx, 1);
-    }
-
-    targetItem.claimedBy = currentClaimants;
-    items[targetIdx] = targetItem;
-
-    const rawItemsInput = items.map((it) => ({
-      item_name: it.item_name,
-      price: it.price,
-      quantity: it.quantity,
-      claimedBy: it.claimedBy,
-    }));
-
-    const existingStatuses = new Map<
-      string,
-      { status: TransactionStatus; settled_at?: string; settled_by?: string }
-    >();
-    for (const share of bill.people_shares) {
-      existingStatuses.set(share.person, {
-        status: share.status,
-        settled_at: share.settled_at,
-        settled_by: share.settled_by,
-      });
-    }
-
-    const updatedBill = await parseAndSplitBill({
-      raw_items: rawItemsInput,
-      people: bill.people.length > 0 ? bill.people : [params.userName.trim()],
-      assignments: bill.assignments,
-      tip_percentage: bill.tip_percentage,
-      tax_amount: bill.tax_amount,
-      currency: bill.currency,
-      settlement_currency: bill.settlement_currency,
-      exchange_rate: bill.exchange_rate,
-      title: bill.title,
-      baseUrl: this.options.publicBaseUrl,
-      billId: bill.bill_id,
-      existingStatuses,
-      ownerSub: bill.owner_sub,
-      image_url: bill.image_url,
-      geo_location: bill.geo_location,
-    });
-
-    await this.saveBill(updatedBill, { recordReceiptItems: false });
-    return updatedBill;
   }
 
   async attachBillToUserHistory(

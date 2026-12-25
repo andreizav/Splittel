@@ -8,7 +8,7 @@
   "capabilities": [
     "Распознавание и деление чеков по фото и тексту",
     "Расчет оптимальной матрицы долгов для групп и поездок",
-    "Генерация платежных карт и прямых ссылок на перевод"
+    "Карточки «кто кому сколько должен» с QR-кодом"
   ],
   "example_prompts": [
     "@Splittel посчитай этот чек на троих",
@@ -21,12 +21,12 @@
     "local_terms_of_service": "https://localhost:3443/terms",
     "local_privacy_policy": "https://localhost:3443/privacy"
   },
-  "server_instructions": "Splittel is an intelligent bill-splitting and group expense distribution agent. Use Splittel whenever the user provides a receipt image, asks to split a check, calculate shared travel expenses, or generate debt payment links. \nRules:\n1. Always call `parse_and_split_bill` first when a receipt or item list is provided.\n2. Automatically split shared items (e.g., bottle of wine, shared appetizers) proportionally among tagged individuals.\n3. Calculate tax (VAT) and tips as a percentage applied proportionally to each person's individual subtotal.\n4. Present final breakdowns via the interactive UI widget resource `ui://splittel/bill-board`.\n5. When a check or trip expense is in a foreign currency (e.g., EUR, USD, TRY, THB) and transfers are settled in another currency (e.g., RUB), pass `currency` and `settlement_currency` (plus optional `exchange_rate`) for automatic cent-exact FX conversion.",
+  "server_instructions": "Splittel is an intelligent bill-splitting and group expense distribution agent. Use Splittel whenever the user provides a receipt image, asks to split a check, calculate shared travel expenses, or prepare cards that show who owes whom.\nRules:\n1. Always call `parse_and_split_bill` first when a receipt or item list is provided.\n2. Automatically split shared items (e.g., bottle of wine, shared appetizers) proportionally among tagged individuals.\n3. Calculate tax (VAT) and tips as a percentage applied proportionally to each person's individual subtotal.\n4. Present final breakdowns via the interactive UI widget resource `ui://splittel/bill-board`.\n5. When a check or trip expense is in a foreign currency (e.g., EUR, USD, TRY, THB) and transfers are settled in another currency (e.g., RUB), pass `currency` and `settlement_currency` (plus optional `exchange_rate`) for automatic cent-exact FX conversion.\n6. Give the user the share link from the result: friends open it without an account and mark their own dishes. Splittel does not move money.",
   "mcp": {
     "streamable_http_endpoint": "https://splittel-production.up.railway.app/mcp",
     "sse_endpoint": "https://splittel-production.up.railway.app/sse",
     "ui_resource_uri": "ui://splittel/bill-board",
-    "ui_web_endpoint": "https://splittel-production.up.railway.app/ui/bill-board",
+    "ui_web_endpoint": "https://splittel-production.up.railway.app/",
     "local_streamable_http_endpoint": "https://localhost:3443/mcp",
     "local_sse_endpoint": "https://localhost:3443/sse",
     "tools": [
@@ -64,7 +64,7 @@
     "account_linking_triggers": [
       "settle_up_action",
       "saving_expense_history",
-      "personal_payment_details_sbp_stripe"
+      "personal_payment_details"
     ],
     "google_auth_platform": {
       "client_id": "google-connected-apps",

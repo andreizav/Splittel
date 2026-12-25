@@ -17,8 +17,7 @@ if [[ -z "${GCP_PROJECT_ID}" ]]; then
   exit 1
 fi
 
-OAUTH_JWT_SECRET="${OAUTH_JWT_SECRET:-$(openssl rand -hex 32)}"
-UI_ACTION_SECRET="${UI_ACTION_SECRET:-$(openssl rand -hex 32)}"
+JWT_SECRET="${JWT_SECRET:-$(openssl rand -hex 32)}"
 
 echo "==> Deploying ${SERVICE_NAME} to Google Cloud Run (${GCP_PROJECT_ID} / ${GCP_REGION})..."
 gcloud run deploy "${SERVICE_NAME}" \
@@ -29,7 +28,7 @@ gcloud run deploy "${SERVICE_NAME}" \
   --port=8080 \
   --min-instances=0 \
   --max-instances=10 \
-  --set-env-vars="NODE_ENV=production,HTTPS_ENABLED=false,TRUST_PROXY=true,STORAGE_DRIVER=auto,OAUTH_JWT_SECRET=${OAUTH_JWT_SECRET},UI_ACTION_SECRET=${UI_ACTION_SECRET}"
+  --set-env-vars="NODE_ENV=production,HTTPS_ENABLED=false,TRUST_PROXY=true,STORAGE_DRIVER=auto,JWT_SECRET=${JWT_SECRET}"
 
 SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" \
   --project="${GCP_PROJECT_ID}" \
@@ -48,7 +47,7 @@ echo "@Splittel Remote MCP Server is LIVE on HTTPS!"
 echo "  Base HTTPS URL : ${SERVICE_URL}"
 echo "  MCP Endpoint   : ${SERVICE_URL}/mcp"
 echo "  SSE Endpoint   : ${SERVICE_URL}/sse"
-echo "  UI Bill-Board  : ${SERVICE_URL}/ui/bill-board"
+echo "  Site and app   : ${SERVICE_URL}/"
 echo "  OAuth Discovery: ${SERVICE_URL}/.well-known/oauth-protected-resource"
 echo "  Terms URL      : ${SERVICE_URL}/terms"
 echo "  Privacy URL    : ${SERVICE_URL}/privacy"

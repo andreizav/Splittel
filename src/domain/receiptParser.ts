@@ -39,6 +39,12 @@ export interface ParsedReceiptData {
   ocrFailed?: boolean;
   fallbackManualEntry?: boolean;
   fallbackReason?: string;
+  /** Service charge printed on the receipt. */
+  serviceCharge?: number;
+  /** Discount printed on the receipt, a positive number. */
+  discount?: number;
+  /** Final amount printed on the receipt. */
+  total?: number;
 }
 
 /**
@@ -1134,13 +1140,20 @@ async function refineHebrewDishNamesIfNoisy(
   }
 }
 
-export const GEMINI_RECEIPT_VISION_PROMPT =
-  'Extract receipt items as JSON: {"title":"string","currency":"RUB|ILS|USD|EUR","tax":number,"total":number,"items":[{"name":"string","price":number,"quantity":number}]}. Accurately transcribe Russian (Cyrillic, rubles), Hebrew (RTL, shekels), or English. Return JSON only.';
+export const GEMINI_RECEIPT_VISION_PROMPT = [
+  "Read this restaurant or shop receipt and return JSON only:",
+  '{"title":"venue name","currency":"ISO 4217 code","items":[{"name":"string","quantity":number,"price":number,"line_total":number}],"tax":number,"service":number,"discount":number,"total":number}',
+  "price is for ONE unit, line_total is the printed amount of the whole line.",
+  "Copy names exactly in the language of the receipt (Hebrew, Russian, English, any other), do not translate.",
+  "items: only ordered dishes and goods; no totals, taxes, payments, change, card or phone numbers.",
+  "tax: only a tax ADDED on top of the item prices, 0 when prices already include it (Israeli and European VAT).",
+  "service: a service charge or tip already added on the receipt, else 0. discount: a positive number, else 0.",
+  "total: the final amount to pay.",
+].join("\n");
 
 export interface GeminiVisionFallbackOptions {
   imageBuffer?: Buffer;
   mimeType?: string;
-  imageUrl?: string | null;
   currencyHint?: string;
   apiKey?: string;
   timeoutMs?: number;
@@ -1174,28 +1187,23 @@ function detectImageMimeType(buf: Buffer, fallback = "image/jpeg"): string {
 }
 
 /**
- * Downscales and compresses receipt images before sending to Gemini Multimodal Vision.
- * High-resolution camera photos (e.g. 4032x3024) generate thousands of vision tokens
- * (Gemini splits images into 256x256 tiles, ~258 tokens per tile).
- * Downscaling to max 1024x1600 cuts visual tokens by ~75% while keeping 100% text fidelity.
+ * Fewer pixels cost fewer tokens, but the width decides whether the text can be read: a long
+ * receipt keeps its width and may stay tall.
  */
 async function optimizeImageForVisionTokens(
   imageBuffer: Buffer
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   try {
-    const sharpMod = await import("sharp");
-    const sharp = sharpMod.default;
-    const meta = await sharp(imageBuffer, { failOn: "none" }).metadata();
-    const width = meta.width ?? 0;
-    const height = meta.height ?? 0;
-    const maxDim = Math.max(width, height);
+    const { default: sharp } = await import("sharp");
+    const { width = 0, height = 0 } = await sharp(imageBuffer, { failOn: "none" }).metadata();
+    const scale = Math.min(1, 1024 / Math.min(width, height), 3072 / Math.max(width, height));
 
-    if (maxDim > 1024 || imageBuffer.length > 400_000) {
+    if (scale < 1 || imageBuffer.length > 400_000) {
       const resized = await sharp(imageBuffer, { failOn: "none" })
         .rotate()
         .resize({
-          width: 1024,
-          height: 1600,
+          width: Math.round(Math.max(width, height) * scale),
+          height: Math.round(Math.max(width, height) * scale),
           fit: "inside",
           withoutEnlargement: true,
         })
@@ -1217,6 +1225,17 @@ interface VisionCacheEntry {
   expiresAt: number;
 }
 const visionDeduplicationCache = new Map<string, VisionCacheEntry>();
+
+/** Saves a request to a retired model before every scan. */
+let lastWorkingModel: string | undefined;
+
+function positive(
+  field: "serviceCharge" | "discount" | "total",
+  value: unknown
+): Partial<ParsedReceiptData> {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? { [field]: Number(n.toFixed(2)) } : {};
+}
 
 function pruneVisionCache(): void {
   const now = Date.now();
@@ -1287,11 +1306,7 @@ function createManualFallbackReceipt(
   };
 }
 
-/**
- * Multimodal Vision Fallback via Google Gemini 2.0 Flash (`gemini-2.0-flash`):
- * Accepts either a Cloudflare R2 HTTPS `imageUrl` (fetched on demand) or an in-memory `imageBuffer`.
- * Returns `null` cleanly if `GEMINI_API_KEY` is unconfigured or if the Vision request fails.
- */
+/** Reads a receipt with Gemini. Returns `null` without a key or when the request fails. */
 export async function recognizeReceiptWithGeminiVision(
   options: GeminiVisionFallbackOptions
 ): Promise<ParsedReceiptData | null> {
@@ -1318,29 +1333,8 @@ export async function recognizeReceiptWithGeminiVision(
   timeout.unref?.();
 
   try {
-    let resolvedBuffer = options.imageBuffer;
-    let resolvedMimeType = options.mimeType;
-
-    // Fetch receipt image from Cloudflare R2 HTTPS URL when provided without an in-memory buffer
-    if (
-      (!resolvedBuffer || resolvedBuffer.length === 0) &&
-      options.imageUrl &&
-      /^https?:\/\//i.test(options.imageUrl)
-    ) {
-      const r2Res = await fetchFn(options.imageUrl, {
-        method: "GET",
-        signal: controller.signal,
-      });
-      if (!r2Res.ok) {
-        return null;
-      }
-      const arr = await r2Res.arrayBuffer();
-      resolvedBuffer = Buffer.from(arr);
-      const headerCt = r2Res.headers.get("content-type")?.split(";")[0]?.trim();
-      if (headerCt && headerCt.startsWith("image/")) {
-        resolvedMimeType = headerCt;
-      }
-    }
+    const resolvedBuffer = options.imageBuffer;
+    const resolvedMimeType = options.mimeType;
 
     if (!resolvedBuffer || resolvedBuffer.length === 0) {
       return null;
@@ -1356,7 +1350,10 @@ export async function recognizeReceiptWithGeminiVision(
 
     // Token Optimization 2: Image Downscaling & Compression (~75% visual token reduction)
     const optimized = await optimizeImageForVisionTokens(resolvedBuffer);
-    const mimeType = resolvedMimeType || optimized.mimeType;
+    const mimeType =
+      optimized.buffer === resolvedBuffer && resolvedMimeType
+        ? resolvedMimeType
+        : optimized.mimeType;
 
     const promptParts: Array<Record<string, unknown>> = [
       { text: GEMINI_RECEIPT_VISION_PROMPT },
@@ -1371,6 +1368,7 @@ export async function recognizeReceiptWithGeminiVision(
     // Priority candidate models: honor GEMINI_MODEL env, then 2.0 / Flash-Lite economy tier, then robust fallbacks
     const modelCandidates = [
       process.env.GEMINI_MODEL,
+      lastWorkingModel,
       "gemini-2.0-flash",
       "gemini-2.0-flash-lite",
       "gemini-flash-lite-latest",
@@ -1378,7 +1376,7 @@ export async function recognizeReceiptWithGeminiVision(
       "gemini-2.5-flash-image",
       "gemini-flash-latest",
       "gemini-3.8-flash",
-    ].filter((m): m is string => Boolean(m && m.trim()));
+    ].filter((m, i, all): m is string => Boolean(m && m.trim()) && all.indexOf(m) === i);
 
     interface GeminiGenerateResponse {
       candidates?: Array<{
@@ -1392,11 +1390,11 @@ export async function recognizeReceiptWithGeminiVision(
     let successfulModel = modelCandidates[0] || "gemini-flash-lite-latest";
 
     for (const model of modelCandidates) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       try {
         const geminiRes = await fetchFn(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify({
             contents: [
               {
@@ -1407,7 +1405,8 @@ export async function recognizeReceiptWithGeminiVision(
             generationConfig: {
               temperature: 0.1,
               responseMimeType: "application/json",
-              maxOutputTokens: 1024,
+              // A long receipt needs room; only the tokens really written are paid for.
+              maxOutputTokens: 8192,
             },
           }),
           signal: controller.signal,
@@ -1416,11 +1415,14 @@ export async function recognizeReceiptWithGeminiVision(
         if (geminiRes.ok) {
           payload = (await geminiRes.json()) as GeminiGenerateResponse;
           successfulModel = model;
+          lastWorkingModel = model;
           break;
-        } else if (geminiRes.status !== 404) {
+        }
+        // A retired or a busy model: the next one may answer. A bad request or key will not improve.
+        if (geminiRes.status !== 404) {
           const errText = await geminiRes.text();
           console.warn(`[@Splittel] Gemini Vision API HTTP ${geminiRes.status} on ${model}:`, errText.slice(0, 160));
-          break;
+          if (geminiRes.status !== 429 && geminiRes.status < 500) break;
         }
       } catch (callErr) {
         if ((callErr as Error)?.name === "AbortError") throw callErr;
@@ -1454,10 +1456,13 @@ export async function recognizeReceiptWithGeminiVision(
       tax_amount?: number;
       total?: number;
       grand_total?: number;
+      service?: number;
+      discount?: number;
       items?: Array<{
         name?: string;
         item_name?: string;
         price?: number | string;
+        line_total?: number | string;
         quantity?: number | string;
       }>;
     };
@@ -1471,15 +1476,16 @@ export async function recognizeReceiptWithGeminiVision(
       )
         .replace(/\s+/g, " ")
         .trim();
-      const rawPrice = Number(
-        typeof entry.price === "string"
-          ? entry.price.replace(",", ".")
-          : entry.price
-      );
+      const toNumber = (v: number | string | undefined): number =>
+        Number(typeof v === "string" ? v.replace(",", ".") : v);
       const rawQty = Math.max(
         1,
         Math.round(Number(entry.quantity ?? 1) || 1)
       );
+      // The printed amount of the line is the most reliable number on a receipt.
+      const lineTotal = toNumber(entry.line_total);
+      const hasLineTotal = Number.isFinite(lineTotal) && lineTotal > 0;
+      const rawPrice = hasLineTotal ? lineTotal / rawQty : toNumber(entry.price);
 
       if (!cleanName || !Number.isFinite(rawPrice) || rawPrice <= 0) {
         continue;
@@ -1489,6 +1495,7 @@ export async function recognizeReceiptWithGeminiVision(
         item_name: cleanName,
         price: Number(rawPrice.toFixed(2)),
         quantity: rawQty,
+        ...(hasLineTotal ? { line_total: Number(lineTotal.toFixed(2)) } : {}),
       });
     }
 
@@ -1521,7 +1528,7 @@ export async function recognizeReceiptWithGeminiVision(
     const rawTax = Number(parsedJson.tax ?? parsedJson.tax_amount ?? 0);
     const rawTotal = Number(parsedJson.total ?? parsedJson.grand_total ?? 0);
     const itemsSubtotal = items.reduce(
-      (sum, it) => sum + it.price * (it.quantity ?? 1),
+      (sum, it) => sum + (it.line_total ?? it.price * (it.quantity ?? 1)),
       0
     );
 
@@ -1529,7 +1536,6 @@ export async function recognizeReceiptWithGeminiVision(
     if (Number.isFinite(rawTax) && rawTax > 0) {
       // Israeli menu prices already include 17%/18% VAT (מע"מ)
       const vatAlreadyIncluded =
-        detectedCurrency === "ILS" &&
         rawTotal > 0 &&
         Math.abs(itemsSubtotal - rawTotal) <= Math.max(1.5, rawTotal * 0.02);
       if (!vatAlreadyIncluded) {
@@ -1559,6 +1565,9 @@ export async function recognizeReceiptWithGeminiVision(
       ocrLanguage: successfulModel,
       ocrEngine: successfulModel as ReceiptOcrEngine,
       fallbackManualEntry: false,
+      ...positive("serviceCharge", parsedJson.service),
+      ...positive("discount", parsedJson.discount),
+      ...positive("total", rawTotal),
     };
 
     visionDeduplicationCache.set(cacheKey, {
@@ -1586,9 +1595,6 @@ export async function recognizeReceiptImage(
     timeoutMs?: number;
     languages?: string;
     currencyHint?: string;
-    imageUrl?: string | null;
-    clientOcrConfidence?: number;
-    clientOcrText?: string;
     geminiApiKey?: string;
     fetchImpl?: typeof fetch;
   } = {}
@@ -1600,11 +1606,7 @@ export async function recognizeReceiptImage(
       : "RUB";
 
   const hasBuffer = Boolean(imageBuffer && imageBuffer.length > 0);
-  const hasImageUrl = Boolean(
-    options.imageUrl && /^https?:\/\//i.test(options.imageUrl)
-  );
-
-  if (!hasBuffer && !hasImageUrl) {
+  if (!hasBuffer) {
     return createManualFallbackReceipt(fallbackCurrency);
   }
 
@@ -1620,8 +1622,7 @@ export async function recognizeReceiptImage(
 
   if (effectiveGeminiKey) {
     const visionParsed = await recognizeReceiptWithGeminiVision({
-      imageBuffer: hasBuffer ? imageBuffer : undefined,
-      imageUrl: options.imageUrl,
+      imageBuffer,
       currencyHint: fallbackCurrency,
       apiKey: effectiveGeminiKey,
       fetchImpl: options.fetchImpl,
@@ -1630,11 +1631,6 @@ export async function recognizeReceiptImage(
     if (visionParsed && visionParsed.items.length > 0) {
       return visionParsed;
     }
-  }
-
-  // If only a Cloudflare R2 URL was supplied without an in-memory buffer, and Gemini returned no items
-  if (!hasBuffer && hasImageUrl) {
-    return createManualFallbackReceipt(fallbackCurrency);
   }
 
   // 2. OFFLINE / FALLBACK ENGINE: Local Tesseract v7 LSTM Workers

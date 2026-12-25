@@ -31,7 +31,6 @@ export interface ParseAndSplitInput {
     { status: TransactionStatus; settled_at?: string; settled_by?: string }
   >;
   ownerSub?: string;
-  image_url?: string | null;
   geo_location?: { lat?: number; lng?: number } | null;
   nearbyBenchmarks?: NearbyRestaurantBenchmark[];
 }
@@ -302,7 +301,7 @@ export async function parseAndSplitBill(
     input.billId ?? `bill_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
   const shortId = billId.replace(/^bill_/, "");
   const createdAt = new Date().toISOString();
-  const shareUrl = `${cleanBaseUrl}/ui/bill-board?bill_id=${encodeURIComponent(billId)}`;
+  const shareUrl = `${cleanBaseUrl}/b/${encodeURIComponent(billId)}`;
 
   const peopleShares: PersonBillSummary[] = await Promise.all(
     participants.map(async (person, idx) => {
@@ -317,11 +316,7 @@ export async function parseAndSplitBill(
       const preserved = input.existingStatuses?.get(normalizeKey(person));
 
       const payUrl = `${cleanBaseUrl}/pay/${encodeURIComponent(transactionId)}`;
-      // SBP transfers always use settlement currency (typically RUB)
-      const sbpLink = `https://qr.nspk.ru/${shortId}${idx + 1}?type=02&sum=${settlementTotalCents}&cur=${settlementCurrency}`;
-      const stripeLink = `https://checkout.stripe.com/c/pay/${encodeURIComponent(transactionId)}?amount=${settlementTotalCents}&currency=${settlementCurrency.toLowerCase()}`;
-
-      const qrSvg = await QRCode.toString(sbpLink, {
+      const qrSvg = await QRCode.toString(payUrl, {
         type: "svg",
         margin: 1,
         width: 176,
@@ -344,8 +339,6 @@ export async function parseAndSplitBill(
         settlement_total_owed: fromCents(settlementTotalCents),
         payment: {
           pay_url: payUrl,
-          sbp_link: sbpLink,
-          stripe_link: stripeLink,
           qr_code_data_uri: qrCodeDataUri,
         },
       };
@@ -354,19 +347,10 @@ export async function parseAndSplitBill(
 
   const grandTotal = fromCents(grandTotalCents);
   const safeGeo = normalizeGeoPoint(input.geo_location);
-  const safeImageUrl =
-    typeof input.image_url === "string" && /^https?:\/\//i.test(input.image_url)
-      ? input.image_url
-      : null;
-
   const recommendation = buildContextualRecommendation({
     title,
-    grand_total: grandTotal,
     currency,
     items: matrixItems,
-    people_count: participants.length,
-    publicBaseUrl: cleanBaseUrl,
-    geo_location: safeGeo,
     nearbyBenchmarks: input.nearbyBenchmarks,
   });
 
@@ -405,7 +389,6 @@ export async function parseAndSplitBill(
     exchange_rate: exchangeRate,
     created_at: createdAt,
     owner_sub: input.ownerSub,
-    image_url: safeImageUrl,
     geo_location: safeGeo,
     share_url: shareUrl,
     raw_items: matrixItems,

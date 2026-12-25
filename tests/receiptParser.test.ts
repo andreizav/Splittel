@@ -1,4 +1,3 @@
-import vm from "node:vm";
 import sharp from "sharp";
 import { afterAll, describe, expect, it } from "vitest";
 import {
@@ -15,7 +14,6 @@ import {
   anonymizeReceiptForIndex,
   classifyReceiptItemCategory,
 } from "../src/domain/anonymizer.js";
-import { renderBillBoardHtml } from "../src/ui/billBoardTemplate.js";
 
 afterAll(async () => {
   await shutdownOcrWorkers();
@@ -294,7 +292,7 @@ describe("Multi-Tier Currency Cascade & Receipt Parser (receiptParser.ts)", () =
       })
     ).toBe(false);
 
-    // Verify Cloudflare R2 HTTPS imageUrl -> Gemini 2.0 Flash Multimodal Vision extraction
+    // Gemini gets the photo and the prompt, and its answer becomes the bill
     const calledUrls: string[] = [];
     let capturedPrompt = "";
     const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
@@ -302,13 +300,6 @@ describe("Multi-Tier Currency Cascade & Receipt Parser (receiptParser.ts)", () =
     const mockFetch: typeof fetch = (async (input, init) => {
       const url = typeof input === "string" ? input : input.toString();
       calledUrls.push(url);
-
-      if (url.startsWith("https://cdn.splittel.app/receipts/")) {
-        return new Response(fakeJpeg, {
-          status: 200,
-          headers: { "Content-Type": "image/jpeg" },
-        });
-      }
 
       if (url.includes(":generateContent")) {
         const parsedReq = JSON.parse(String(init?.body ?? "{}"));
@@ -344,17 +335,16 @@ describe("Multi-Tier Currency Cascade & Receipt Parser (receiptParser.ts)", () =
     }) as typeof fetch;
 
     const visionParsed = await recognizeReceiptWithGeminiVision({
-      imageUrl: "https://cdn.splittel.app/receipts/2026/10/31/hebrew-blurry.jpg",
+      imageBuffer: fakeJpeg,
       currencyHint: "RUB",
       apiKey: "test-gemini-vision-key",
       fetchImpl: mockFetch,
     });
 
-    expect(calledUrls).toHaveLength(2);
-    expect(calledUrls[0]).toBe(
-      "https://cdn.splittel.app/receipts/2026/10/31/hebrew-blurry.jpg"
-    );
-    expect(calledUrls[1]).toContain(":generateContent");
+    expect(calledUrls).toHaveLength(1);
+    expect(calledUrls[0]).toContain(":generateContent");
+    // The key must not get into logs together with the address.
+    expect(calledUrls[0]).not.toContain("test-gemini-vision-key");
     expect(capturedPrompt).toBe(GEMINI_RECEIPT_VISION_PROMPT);
     expect(visionParsed).not.toBeNull();
     expect(visionParsed?.ocrEngine).toMatch(/gemini/);
@@ -444,90 +434,4 @@ describe("Multi-Tier Currency Cascade & Receipt Parser (receiptParser.ts)", () =
     expect(fallback.items).toEqual([]);
     expect(fallback.detectedCurrency).toBe("ILS");
   }, 30_000);
-
-  it("parses RTL Hebrew lines and Israeli Shekel markers client-side in billBoardTemplate.ts with valid inline JS", () => {
-    const html = renderBillBoardHtml({
-      bill: null,
-      uiActionToken: "",
-      apiBaseUrl: "https://localhost:3443",
-    });
-
-    // Confirm multi-language Tesseract worker ['heb', 'eng', 'rus'] and /api/receipts/scan wiring exist in client script
-    expect(html).toContain('createWorker(["heb", "eng", "rus"])');
-    expect(html).toContain('"/api/receipts/scan"');
-
-    const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
-    expect(scripts.length).toBeGreaterThanOrEqual(1);
-    const inlineJs = scripts[scripts.length - 1]![1]!;
-
-    // Verify syntactic validity via V8 vm.Script
-    expect(() => new vm.Script(inlineJs)).not.toThrow();
-
-    // Execute client script in minimal DOM sandbox to test window.__splittelParseReceiptClient directly
-    const fakeWin: Record<string, unknown> = {
-      location: { search: "", href: "https://localhost:3443/ui/bill-board" },
-      history: { replaceState: () => undefined },
-      addEventListener: () => undefined,
-    };
-    fakeWin.parent = fakeWin;
-
-    const sandbox = {
-      window: fakeWin,
-      document: {
-        documentElement: { setAttribute: () => undefined },
-        getElementById: () => null,
-        querySelectorAll: () => [],
-        addEventListener: () => undefined,
-      },
-      HTMLDialogElement: { prototype: { closedBy: true } },
-      URLSearchParams,
-      URL,
-      Intl,
-      Map,
-      Set,
-      Promise,
-      JSON,
-      Math,
-      Number,
-      String,
-      RegExp,
-      Array,
-      Object,
-      parseFloat,
-      parseInt,
-      isNaN,
-      setTimeout,
-      clearTimeout,
-      navigator: { language: "he-IL" },
-    };
-
-    vm.runInNewContext(inlineJs, sandbox);
-
-    const parseFn = fakeWin.__splittelParseReceiptClient as (
-      rawText: string,
-      defaultCurrency?: string
-    ) => {
-      items: Array<{ item_name: string; price: number; quantity: number }>;
-      detectedCurrency: string;
-    };
-    expect(typeof parseFn).toBe("function");
-
-    const rtlClientResult = parseFn(
-      [
-        "חשבונית מס קבלה",
-        "58.00 שקשוקה חריפה 1",
-        "64.00 בירה גולדסטאר 2",
-        "36.00 18.00 הפוך גדול 2",
-        'סה"כ לתשלום 158.00 ש״ח',
-      ].join("\n"),
-      "RUB"
-    );
-
-    expect(rtlClientResult.detectedCurrency).toBe("ILS");
-    expect(rtlClientResult.items).toEqual([
-      { item_name: "שקשוקה חריפה", price: 58, quantity: 1 },
-      { item_name: "בירה גולדסטאר", price: 32, quantity: 2 },
-      { item_name: "הפוך גדול", price: 18, quantity: 2 },
-    ]);
-  });
 });

@@ -2,25 +2,20 @@ import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { loadConfig, validateStartupEnv } from "../src/config/env.js";
 import {
-  RECEIPT_SCAN_RATE_LIMIT_MESSAGE,
   assertStrictProductionEnv,
   createSplittelRuntime,
   isAllowedCorsOrigin,
-  isMcpReceiptScanRequest,
-  receiptScanLimiter,
 } from "../src/app.js";
 import { foodPriceTracker } from "../src/domain/foodPriceTracker.js";
 import {
   DEFAULT_RADIUS_METERS,
   formatPostGisRadiusQuery,
   generateCpaRecommendation,
-  renderCpaPromoCardHtml,
 } from "../src/domain/cpaEngine.js";
-import { R2ReceiptStorageAdapter } from "../src/storage/r2Adapter.js";
 import { RedisBillSync } from "../src/storage/redisSync.js";
 import { parseAndSplitBill } from "../src/domain/billSplitter.js";
 
-describe("Enterprise Infrastructure: PostGIS, CPA Engine, R2, Redis Sync & Security", () => {
+describe("Enterprise Infrastructure: PostGIS, price comparison, Redis sync and security", () => {
   it("formats parameterized PostGIS ST_DWithin 1000m spatial queries with (lng, lat) SRID 4326 order", () => {
     const query = formatPostGisRadiusQuery({
       lat: 32.0608,
@@ -50,15 +45,13 @@ describe("Enterprise Infrastructure: PostGIS, CPA Engine, R2, Redis Sync & Secur
     ).toThrow(/Invalid geographic coordinates/);
   });
 
-  it("returns null CPA snippet when no live benchmarks exist, and renders CTA widget HTML from live PostGIS / tracker data", () => {
+  it("compares prices only with real data and never advertises", () => {
     foodPriceTracker.reset();
 
     // 1. Explicit empty state (null) when no PostGIS or crowdsourced benchmarks exist
     const emptyRec = generateCpaRecommendation({
       title: "Rothschild Cafe",
-      grand_total: 160,
       currency: "ILS",
-      people_count: 2,
       items: [
         {
           item_id: "item_1",
@@ -70,14 +63,11 @@ describe("Enterprise Infrastructure: PostGIS, CPA Engine, R2, Redis Sync & Secur
       ],
     });
     expect(emptyRec).toBeNull();
-    expect(renderCpaPromoCardHtml(emptyRec)).toBe("");
 
     // 2. Live PostGIS spatial benchmark within 1000m produces verified CPA card
     const spatialRec = generateCpaRecommendation({
       title: "Expensive Spot",
-      grand_total: 200,
       currency: "ILS",
-      people_count: 2,
       items: [
         {
           item_id: "item_1",
@@ -99,89 +89,32 @@ describe("Enterprise Infrastructure: PostGIS, CPA Engine, R2, Redis Sync & Secur
       ],
     });
     expect(spatialRec).not.toBeNull();
-    expect(spatialRec!.partner_name).toBe("Jaffa Falafel Corner");
+    expect(spatialRec!.place_name).toBe("Jaffa Falafel Corner");
+    expect(spatialRec!.average_dish_price).toBe(49);
     expect(spatialRec!.savings_percent).toBe(30);
-    expect(spatialRec!.promo_code).toBe("SPLITTEL");
-    expect(spatialRec!.cta_text).toBe("Забронировать со скидкой");
-
-    const html = renderCpaPromoCardHtml(spatialRec);
-    expect(html).toContain("cpa-promo-widget");
-    expect(html).toContain("Забронировать со скидкой");
-    expect(html).toContain('data-promo-code="SPLITTEL"');
+    expect(spatialRec!.message).toContain("340");
+    expect(JSON.stringify(spatialRec)).not.toMatch(/promo|SPLITTEL/i);
   });
 
-  it("throws explicit startup errors when NODE_ENV='production' or STORAGE_DRIVER='r2' lacks R2 or DATABASE_URL credentials", () => {
-    expect(() =>
-      loadConfig({
-        NODE_ENV: "production",
-        DATABASE_URL: "postgresql://postgres:pass@localhost:5432/splittel",
-        R2_ACCESS_KEY_ID: "",
-        R2_SECRET_ACCESS_KEY: "",
-      })
-    ).toThrow(/R2_ACCESS_KEY_ID/);
+  it("refuses to start in production without a database", () => {
+    expect(() => loadConfig({ NODE_ENV: "production", DATABASE_URL: "" })).toThrow(/DATABASE_URL/);
 
-    expect(() =>
-      loadConfig({
-        NODE_ENV: "development",
-        STORAGE_DRIVER: "r2",
-        DATABASE_URL: "postgresql://postgres:pass@localhost:5432/splittel",
-        R2_ACCESS_KEY_ID: "key_present",
-        R2_SECRET_ACCESS_KEY: "",
-      })
-    ).toThrow(/R2_SECRET_ACCESS_KEY/);
-
-    expect(() =>
-      loadConfig({
-        NODE_ENV: "production",
-        DATABASE_URL: "",
-        R2_ACCESS_KEY_ID: "key_present",
-        R2_SECRET_ACCESS_KEY: "secret_present",
-      })
-    ).toThrow(/DATABASE_URL/);
-
-    const baseCfg = loadConfig({
-      NODE_ENV: "test",
-      STORAGE_DRIVER: "memory",
-    });
-    expect(() =>
-      assertStrictProductionEnv({
-        ...baseCfg,
-        NODE_ENV: "production",
-        R2_ACCESS_KEY_ID: "key_present",
-        R2_SECRET_ACCESS_KEY: "secret_present",
-        STORAGE_DRIVER: "memory",
-      })
-    ).toThrow(/STORAGE_DRIVER="memory" is forbidden/);
+    const base = loadConfig({ NODE_ENV: "test", STORAGE_DRIVER: "memory" });
+    expect(() => assertStrictProductionEnv({ ...base, NODE_ENV: "production" })).toThrow(
+      /STORAGE_DRIVER="memory" is forbidden/
+    );
   });
 
-  it("uploads receipt images via Cloudflare R2 S3 adapter with UUID keys and returns HTTPS CDN URL", async () => {
-    const sentCommands: unknown[] = [];
-    const mockS3 = {
-      send: async (cmd: unknown) => {
-        sentCommands.push(cmd);
-        return {};
-      },
-    };
+  it("never signs tokens with the secret that was published in the repository", () => {
+    const leaked = "splittel-prod-grade-hmac-sha256-signing-key-2026";
+    const first = loadConfig({ JWT_SECRET: leaked, OAUTH_JWT_SECRET: "" });
+    const second = loadConfig({ JWT_SECRET: "", OAUTH_JWT_SECRET: "" });
+    expect(first.JWT_SECRET).not.toBe(leaked);
+    expect(first.JWT_SECRET).not.toBe(second.JWT_SECRET);
+    expect(validateStartupEnv(second, {}).warnings.join()).toContain("JWT_SECRET not set");
 
-    const r2 = new R2ReceiptStorageAdapter({
-      bucketName: "splittel-receipts",
-      publicBaseUrl: "https://cdn.splittel.app",
-      s3Client: mockS3 as never,
-    });
-
-    expect(r2.isConfigured()).toBe(true);
-
-    // Fake PNG magic header (89 50 4E 47)
-    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const dataUri = `data:image/png;base64,${pngBytes.toString("base64")}`;
-
-    const { upload } = await r2.uploadBase64Receipt(dataUri);
-    expect(upload.uploaded).toBe(true);
-    expect(upload.bucket).toBe("splittel-receipts");
-    expect(upload.contentType).toBe("image/png");
-    expect(upload.key).toMatch(/^receipts\/\d{4}\/\d{2}\/\d{2}\/[0-9a-f-]+\.png$/);
-    expect(upload.imageUrl).toBe(`https://cdn.splittel.app/${upload.key}`);
-    expect(sentCommands).toHaveLength(1);
+    const own = loadConfig({ JWT_SECRET: "an-own-secret-of-this-server" });
+    expect(own.JWT_SECRET).toBe("an-own-secret-of-this-server");
   });
 
   it("serializes concurrent mutations with RedisBillSync locks, 24h TTL state cache, and Pub/Sub updates", async () => {
@@ -253,18 +186,7 @@ describe("Enterprise Infrastructure: PostGIS, CPA Engine, R2, Redis Sync & Secur
       )
     ).toBe(false);
 
-    // 2. Rate limit enforcement & R2_PUBLIC_DOMAIN normalization test
-    const r2Cfg = loadConfig({
-      NODE_ENV: "test",
-      R2_ACCOUNT_ID: "https://acct12345.r2.cloudflarestorage.com/",
-      R2_PUBLIC_DOMAIN: "pub-example123.r2.dev/",
-      R2_PUBLIC_BASE_URL: "",
-      R2_ENDPOINT: "",
-    });
-    expect(r2Cfg.R2_ACCOUNT_ID).toBe("acct12345");
-    expect(r2Cfg.R2_ENDPOINT).toBe("https://acct12345.r2.cloudflarestorage.com");
-    expect(r2Cfg.R2_PUBLIC_BASE_URL).toBe("https://pub-example123.r2.dev");
-
+    // 2. Rate limit
     const cfg = loadConfig({
       NODE_ENV: "test",
       STORAGE_DRIVER: "memory",
@@ -295,129 +217,11 @@ describe("Enterprise Infrastructure: PostGIS, CPA Engine, R2, Redis Sync & Secur
     }
   });
 
-  it("caps /api/receipts/scan and /mcp OCR calls strictly at 5 scans/minute via receiptScanLimiter and validates GEMINI_API_KEY diagnostics", async () => {
-    expect(typeof receiptScanLimiter).toBe("function");
-    expect(
-      isMcpReceiptScanRequest({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: {
-          name: "parse_and_split_bill",
-          arguments: {
-            image_url: "https://cdn.splittel.app/receipts/1.jpg",
-            raw_items: [{ item_name: "Hummus", price: 42, quantity: 1 }],
-            people: ["Dan"],
-          },
-        },
-      })
-    ).toBe(true);
-    expect(
-      isMcpReceiptScanRequest({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: {
-          name: "calculate_group_balance",
-          arguments: { expenses: [] },
-        },
-      })
-    ).toBe(false);
-
-    const cfgNoGemini = loadConfig({
-      NODE_ENV: "test",
-      STORAGE_DRIVER: "memory",
-      GEMINI_API_KEY: "",
-    });
-    const reportNoGemini = validateStartupEnv(cfgNoGemini);
-    expect(reportNoGemini.geminiVisionConfigured).toBe(false);
-    expect(
-      reportNoGemini.warnings.some((w) => w.includes("GEMINI_API_KEY not set"))
-    ).toBe(true);
-
-    const cfgWithGemini = loadConfig({
-      NODE_ENV: "test",
-      STORAGE_DRIVER: "memory",
-      GEMINI_API_KEY: "AIzaSyTestKeyForStartupValidationCheck",
-    });
-    const reportWithGemini = validateStartupEnv(cfgWithGemini);
-    expect(reportWithGemini.geminiVisionConfigured).toBe(true);
-
-    const runtime = await createSplittelRuntime(cfgNoGemini);
-    try {
-      // First 5 receipt scans within 1 minute succeed
-      for (let i = 1; i <= 5; i++) {
-        const res = await request(runtime.app)
-          .post("/api/receipts/scan")
-          .send({
-            text: `מסעדת שקשוקה\n58.00 שקשוקה חריפה 1\nסה"כ 58.00 ש״ח`,
-            currency_hint: "ILS",
-          })
-          .expect(200);
-        expect(res.body.success).toBe(true);
-        expect(res.body.parsed.detectedCurrency).toBe("ILS");
-        expect(res.body.parsed.items).toEqual([
-          { item_name: "שקשוקה חריפה", price: 58, quantity: 1 },
-        ]);
-      }
-
-      // 6th scan within 1 minute is blocked with HTTP 429 and exact rate-limit error message
-      const blockedScan = await request(runtime.app)
-        .post("/api/receipts/scan")
-        .send({
-          text: "58.00 שקשוקה 1",
-          currency_hint: "ILS",
-        })
-        .expect(429);
-
-      expect(blockedScan.body).toEqual(RECEIPT_SCAN_RATE_LIMIT_MESSAGE);
-
-      // MCP OCR tool call (bearing image_url) from same IP is also blocked by the 5/min scan cap
-      const blockedMcpScan = await request(runtime.app)
-        .post("/mcp")
-        .set("Content-Type", "application/json")
-        .send({
-          jsonrpc: "2.0",
-          id: 99,
-          method: "tools/call",
-          params: {
-            name: "parse_and_split_bill",
-            arguments: {
-              image_url: "https://cdn.splittel.app/receipts/hebrew.jpg",
-              raw_items: [{ item_name: "שקשוקה", price: 58, quantity: 1 }],
-              people: ["דן", "נועה"],
-            },
-          },
-        })
-        .expect(429);
-      expect(blockedMcpScan.body).toEqual(RECEIPT_SCAN_RATE_LIMIT_MESSAGE);
-
-      // Non-OCR MCP calls (e.g., calculate_group_balance) remain unaffected!
-      await request(runtime.app)
-        .post("/mcp")
-        .set("Content-Type", "application/json")
-        .send({
-          jsonrpc: "2.0",
-          id: 100,
-          method: "tools/call",
-          params: {
-            name: "calculate_group_balance",
-            arguments: {
-              expenses: [
-                {
-                  description: "Taxi",
-                  paid_by: "Dan",
-                  amount: 100,
-                  split_among: ["Dan", "Noa"],
-                },
-              ],
-            },
-          },
-        })
-        .expect(200);
-    } finally {
-      await runtime.shutdown();
-    }
+  it("tells whether receipts are read by Gemini", () => {
+    const without = loadConfig({ GEMINI_API_KEY: "", GOOGLE_API_KEY: "" });
+    expect(validateStartupEnv(without).geminiVisionConfigured).toBe(false);
+    expect(validateStartupEnv(without).warnings.join()).toContain("GEMINI_API_KEY not set");
+    const key = loadConfig({ GEMINI_API_KEY: "test-key" });
+    expect(validateStartupEnv(key).geminiVisionConfigured).toBe(true);
   });
 });
-

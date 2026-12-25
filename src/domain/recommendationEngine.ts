@@ -1,8 +1,5 @@
 import { cleanDishName, sanitizeRestaurantName } from "./anonymizer.js";
-import {
-  generateCpaRecommendation,
-  type NearbyRestaurantBenchmark,
-} from "./cpaEngine.js";
+import { generateCpaRecommendation } from "./cpaEngine.js";
 import type {
   BillMatrixItem,
   ContextualRecommendation,
@@ -37,20 +34,9 @@ export function classifyItem(
   return "other";
 }
 
-/**
- * Builds a native CPA-monetized contextual comparison and sponsored recommendation snippet
- * via `cpaEngine.ts` (with optional PostGIS 1000m nearby benchmarks).
- */
-export function buildContextualRecommendation(params: {
-  title?: string;
-  grand_total: number;
-  currency: string;
-  items: BillMatrixItem[];
-  people_count: number;
-  publicBaseUrl?: string;
-  geo_location?: { lat: number; lng: number } | null;
-  nearbyBenchmarks?: NearbyRestaurantBenchmark[];
-}): ContextualRecommendation | undefined {
+export function buildContextualRecommendation(
+  params: Parameters<typeof generateCpaRecommendation>[0]
+): ContextualRecommendation | undefined {
   return generateCpaRecommendation(params) ?? undefined;
 }
 

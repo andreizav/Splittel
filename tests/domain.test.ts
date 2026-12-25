@@ -102,7 +102,7 @@ describe("Splittel Domain Engine", () => {
     ]);
   });
 
-  it("converts multi-currency restaurant check (EUR -> RUB) with zero kopek drift and RUB SBP links", async () => {
+  it("converts multi-currency restaurant check (EUR -> RUB) with zero kopek drift", async () => {
     const result = await parseAndSplitBill({
       title: "Trattoria Roma",
       currency: "EUR",
@@ -136,7 +136,7 @@ describe("Splittel Domain Engine", () => {
       0
     );
     expect(Number(sumRub.toFixed(2))).toBe(10920);
-    expect(result.people_shares[0]!.payment.sbp_link).toContain("cur=RUB");
+    expect(result.people_shares[0]!.settlement_currency).toBe("RUB");
   });
 
   it("normalizes multi-currency group trip expenses (EUR + USD + RUB -> RUB) into minimal RUB transfers", () => {
@@ -170,7 +170,7 @@ describe("Splittel Domain Engine", () => {
     ]);
   });
 
-  it("generates SBP & Stripe payment cards, custom payment_link overrides, and QR codes", async () => {
+  it("makes payment cards with a QR code and never invents a payment link", async () => {
     const cards = await generatePaymentCards({
       settlements: [
         { debtor: "Саша", creditor: "Маша", amount: 1250.5 },
@@ -186,8 +186,9 @@ describe("Splittel Domain Engine", () => {
     });
 
     expect(cards).toHaveLength(2);
-    expect(cards[0]!.links.sbp_url).toContain("https://qr.nspk.ru/");
-    expect(cards[0]!.links.stripe_payment_url).toContain("checkout.stripe.com");
+    expect(cards[0]!.links.payment_link).toBeUndefined();
+    expect(cards[0]!.links.primary_payment_url).toBe(cards[0]!.links.splittel_pay_url);
+    expect(JSON.stringify(cards[0]!.links)).not.toMatch(/nspk|stripe/);
     expect(cards[0]!.qr_code_data_uri.startsWith("data:image/svg+xml;base64,")).toBe(
       true
     );
@@ -347,9 +348,8 @@ describe("Splittel Domain Engine", () => {
 
     expect(secondBill.currency).toBe("ILS");
     expect(secondBill.recommendation).toBeDefined();
-    expect(secondBill.recommendation?.promo_code).toBe("SPLITTEL");
-    expect(secondBill.recommendation?.partner_name).toBe("Jaffa Affordable Bistro");
-    expect(secondBill.recommendation?.message).toContain("SPLITTEL");
+    expect(secondBill.recommendation?.place_name).toBe("Jaffa Affordable Bistro");
+    expect(secondBill.recommendation?.message).not.toMatch(/промокод|скидк/i);
     expect(secondBill.recommendation?.message).toContain("₪");
   });
 
@@ -377,9 +377,8 @@ describe("Splittel Domain Engine", () => {
     });
 
     expect(result.recommendation).toBeDefined();
-    expect(result.recommendation?.promo_code).toBe("SPLITTEL");
-    expect(result.recommendation?.partner_name).toBe("Smoke Grill Partners");
-    expect(result.recommendation?.message).toContain("SPLITTEL");
+    expect(result.recommendation?.place_name).toBe("Smoke Grill Partners");
+    expect(result.recommendation?.distance_meters).toBe(250);
 
     const snippet = extractAnonymousSnippet({
       bill_id: result.bill_id,

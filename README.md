@@ -1,86 +1,48 @@
-# Splittel (`@Splittel`) — Remote MCP Server for Google Connected Apps
+# Splittel
 
-> **Мгновенный расчет общих чеков, расходов и долгов с распознаванием фото, умным учетом чаевых и интерактивной карточкой оплаты прямо в диалоге.**
+**Разделить счёт за минуту:** сфотографировать чек, отправить друзьям ссылку в WhatsApp, каждый отмечает, что заказывал, и видит свою сумму. Без регистрации. Русский, иврит (справа налево), английский.
 
-Production-ready **Remote Model Context Protocol (MCP) Server** built with **Node.js, TypeScript, Express 5, `@modelcontextprotocol/sdk`, and Tailwind CSS v4**, engineered for **Google Connected Apps (Gemini & Google Search AI Mode)** over **HTTPS**.
+- Сайт и приложение: https://splittel-production.up.railway.app
+- Android: `com.andreizav.splittel` (Google Play, папка [`android/`](android/), материалы магазина в [`store/`](store/README.md))
+- Инструменты для Gemini и других чатов: `https://splittel-production.up.railway.app/mcp`
 
----
+## Как устроено
 
-## Architecture & User Scenarios
+Один сервер (Node 24, Express 5, PostgreSQL, Redis) и одна страница (Preact, около 25 КБ), которая работает как сайт, приложение Android и виджет в чате.
 
-```mermaid
-flowchart LR
-  subgraph Google["Gemini & Google Search AI Mode"]
-    Host["MCP Host Runtime"]
-    Iframe["Sandboxed Widget<br/>ui://splittel/bill-board"]
-  end
+| Папка | Что внутри |
+| --- | --- |
+| `src/core/` | модель общего счёта и расчёт долей в копейках; один и тот же код на сервере и на телефоне |
+| `src/store/billBook.ts` | хранение счетов: строка блокируется на время правки, счёт удаляется через 90 дней |
+| `src/web/` | страницы, API, политика конфиденциальности |
+| `src/domain/` | чтение чека (Gemini, запасной вариант Tesseract), расчёты для чатов |
+| `src/mcp/`, `src/auth/` | инструменты MCP и привязка аккаунта для них |
+| `web/src/` | экраны: `Home`, `Review`, `BillView`; тексты на трёх языках в `texts.ts` |
 
-  subgraph Friends["Shared Group Browser Link"]
-    Mobile["Phone Browser (Zero-Auth)<br/>GET /ui/bill-board?bill_id=..."]
-  end
+### API общего счёта
 
-  subgraph Splittel["@Splittel Remote MCP Server (HTTPS)"]
-    Gate["Tiered OAuth 2.1 Gate<br/>PKCE S256 (openid profile email)"]
-    MCP["/mcp Streamable HTTP<br/>/sse + /messages"]
-    Tools["4 Core MCP Tools<br/>Cent-Exact Engine + SBP/Stripe QR"]
-    Store["LedgerStore<br/>PostgreSQL JSONB / In-Memory"]
-  end
+| Запрос | Что делает |
+| --- | --- |
+| `POST /api/receipts/scan` | фото → строки чека; фото не сохраняется, не больше 5 в минуту с адреса |
+| `POST /api/bills` | новый счёт → `{ bill, key, url }` |
+| `GET /api/bills/:id`, `/events`, `/qr.svg` | счёт, изменения вживую (SSE), QR-код ссылки |
+| `POST /api/bills/:id/ops` | `join`, `rename`, `leave`, `claim` может любой со ссылкой; `edit` только с ключом автора в `X-Bill-Key` |
+| `DELETE /api/bills/:id` | удалить у всех, нужен ключ автора |
 
-  Host -->|"Zero-Auth or Bearer JWT"| Gate --> MCP --> Tools --> Store
-  Host -.->|"JSON-RPC 2.0 postMessage"| Iframe
-  Mobile -->|"Tap Dishes & Tip Pills<br/>PATCH /api/bills/:id/state"| Store
-```
+### Инструменты MCP
 
-- **Scenario A (Multimodal Photo + Dictation)**: Gemini/Search extracts receipt items, tax, and natural-language ownership; `parse_and_split_bill` computes cent-exact proportional totals.
-- **Scenario B (Interactive Sandboxed Widget)**: `ui://splittel/bill-board` renders inline with tip selector pills (`0%`, `10%`, `15%`, `Custom`), an itemized dish-to-avatar matrix, per-person summary cards, `"Mark as Paid"` toggle, and `"Pay via Link / SBP QR"` modal.
-- **Scenario C (Group Link Sharing)**: Every parsed check generates a shareable `share_url` (`/ui/bill-board?bill_id=...`) where friends can tap their dishes on mobile browsers without logging in.
-- **Scenario D (Multi-Currency FX Settlement)**: Supports cross-currency receipts and travel ledgers (e.g., check in `EUR`, `USD`, `TRY`, `THB`, `AED`, `GEL` settled in `RUB` via SBP) using `currency`, `settlement_currency`, and optional `exchange_rate` with zero kopek/cent drift.
+`parse_and_split_bill` (создаёт такой же общий счёт и показывает виджет `ui://splittel/bill-board`), `calculate_group_balance`, `generate_payment_card`, `get_food_price_index`; `settle_up_action` требует привязки аккаунта (OAuth 2.1, PKCE). Splittel не переводит деньги и не придумывает ссылки на оплату.
 
----
-
-## MCP Tools & Tiered OAuth 2.1 Security
-
-| Tool | Safety Annotation | Auth Tier | Key Inputs |
-| :--- | :--- | :--- | :--- |
-| `parse_and_split_bill` | `readOnlyHint: true` | **Free Tier (Zero-Auth)** | `raw_items`, `people`, optional `assignments`, `tip_percentage` (`10`), `tax_amount` (`0`), `currency`, `settlement_currency`, `exchange_rate` → returns `meta: { ui: { resourceUri: "ui://splittel/bill-board" } }` |
-| `calculate_group_balance` | `readOnlyHint: true` | **Free Tier (Zero-Auth)** | `expenses`: `Array<{ description?, paid_by, amount, split_among, currency?, exchange_rate? }>`, optional `settlement_currency` |
-| `generate_payment_card` | `readOnlyHint: true` | **Free Tier (Zero-Auth)** | `settlements`: `Array<{ debtor, creditor, amount, currency?, payment_link? }>`, optional `settlement_currency`, `exchange_rate` → SBP, Stripe & SVG QR |
-| `settle_up_action` | `destructiveHint: true` | **Account Linking (`openid profile email`)** | `transaction_id`, `status: "PAID" \| "CANCELLED"` |
-
-### Account-Linked Endpoints (OAuth 2.1 Bearer Required)
-- `GET /userinfo` — OIDC profile claims (`openid`, `profile`, `email`).
-- `GET /api/account/history` & `POST /api/account/history` — Save and list personal bill history.
-- `GET /api/account/payment-profile` & `PUT /api/account/payment-profile` — Configure personal SBP phone/bank and Stripe payment links.
-- **Google Auth Platform Client Flag**: Pre-configured OAuth client `google-connected-apps` sets `"use_this_client_for_an_ai_powered_agent": true`.
-
----
-
-## Quick Start & MCP Inspector Verification
+## Разработка
 
 ```bash
 pnpm install
-pnpm run build
+pnpm dev         # https://localhost:3443
+pnpm typecheck
 pnpm test
-pnpm start
-# HTTPS Server: https://localhost:3443/mcp
-# Interactive Widget: https://localhost:3443/ui/bill-board
-
-# Verify tools, strict schemas & UI widget via @modelcontextprotocol/inspector:
-pnpm run inspect:tools
-pnpm run inspect:ui
-pnpm run inspect:web
+pnpm build
 ```
 
----
+Настройки перечислены в [`.env.example`](.env.example). На сервере нужны `DATABASE_URL`, `GEMINI_API_KEY` и `JWT_SECRET`.
 
-## HTTPS Cloud Deployment (Cloud Run / Railway / Render)
-
-- **Live Production URL (Railway)**:
-  - Web UI / Bill Board: `https://splittel-production.up.railway.app/ui/bill-board`
-  - Streamable HTTP MCP: `https://splittel-production.up.railway.app/mcp`
-  - SSE MCP: `https://splittel-production.up.railway.app/sse`
-  - Healthcheck: `https://splittel-production.up.railway.app/health`
-  - Well-known Discovery: `https://splittel-production.up.railway.app/.well-known/mcp.json`
-- **Google Cloud Run**: `GCP_PROJECT_ID=your-project ./scripts/deploy-cloud-run.sh` (or CI/CD via `cloudbuild.yaml`).
-- **Railway**: Uses `railway.json` + `Dockerfile` (auto-binds `RAILWAY_PUBLIC_DOMAIN` to `PUBLIC_BASE_URL` & OAuth 2.1 metadata).
-- **Render**: Blueprint in `render.yaml` (auto-binds `RENDER_EXTERNAL_URL` to `PUBLIC_BASE_URL` & OAuth 2.1 metadata).
+Иконки рисует `node scripts/make-icons.mjs`.

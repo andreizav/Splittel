@@ -23,9 +23,8 @@ export interface GeneratePaymentCardsOptions {
 }
 
 /**
- * Generates final debt breakdown cards, SBP (Система Быстрых Платежей) & Stripe
- * payment links, custom payment_link overrides, multi-currency FX conversion
- * (e.g. EUR -> RUB), and ISO SVG QR codes.
+ * A page and a QR code for every transfer. Splittel does not move money: the card opens the
+ * payee's own payment link when there is one and shows who owes whom how much otherwise.
  */
 export async function generatePaymentCards(
   options: GeneratePaymentCardsOptions
@@ -63,12 +62,9 @@ export async function generatePaymentCards(
     const memo = `Splittel: ${row.debtor} -> ${row.creditor} (${targetCurrency} ${amountFixed}${fxNote})`;
 
     const splittelPayUrl = `${cleanBaseUrl}/pay/${encodeURIComponent(transactionId)}`;
-    const sbpUrl = `https://qr.nspk.ru/${shortId.toUpperCase()}?type=02&sum=${settledCents}&cur=${targetCurrency}&crc=AB12`;
-    const stripePaymentUrl = `https://checkout.stripe.com/c/pay/${encodeURIComponent(transactionId)}?amount=${settledCents}&currency=${targetCurrency.toLowerCase()}`;
-    const primaryPaymentUrl =
-      row.payment_link && row.payment_link.trim().length > 0
-        ? row.payment_link.trim()
-        : sbpUrl;
+    const own = row.payment_link?.trim();
+    const paymentLink = own && /^https:\/\//i.test(own) ? own : undefined;
+    const primaryPaymentUrl = paymentLink ?? splittelPayUrl;
 
     const qrCodeSvg = await QRCode.toString(primaryPaymentUrl, {
       type: "svg",
@@ -96,8 +92,7 @@ export async function generatePaymentCards(
       links: {
         primary_payment_url: primaryPaymentUrl,
         splittel_pay_url: splittelPayUrl,
-        sbp_url: sbpUrl,
-        stripe_payment_url: stripePaymentUrl,
+        ...(paymentLink ? { payment_link: paymentLink } : {}),
       },
       qr_code_data_uri: qrCodeDataUri,
       qr_code_svg: qrCodeSvg,

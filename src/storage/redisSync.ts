@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { Redis } from "ioredis";
+import type { Bill } from "../core/bill.js";
 import type { ParsedBillBoard } from "../domain/types.js";
 
 /**
@@ -42,6 +43,15 @@ export interface BillRealtimeUpdateEvent {
   bill_id: string;
   updated_at: string;
   bill: ParsedBillBoard;
+}
+
+/** What an open page hears about its shared bill; `null` means it was deleted. */
+export interface LiveMessage {
+  bill: Bill | null;
+}
+
+function getLiveChannel(billId: string): string {
+  return `splittel:bill:updates:live:${billId}`;
 }
 
 export type BillUpdateListener = (event: BillRealtimeUpdateEvent) => void;
@@ -102,7 +112,7 @@ export class RedisBillSync {
         await sub.psubscribe(BILL_UPDATES_PATTERN);
         sub.on("pmessage", (_pattern: string, channel: string, message: string) => {
           try {
-            const parsed = JSON.parse(message) as BillRealtimeUpdateEvent;
+            const parsed: unknown = JSON.parse(message);
             this.emitter.emit(channel, parsed);
           } catch {
             // Ignore malformed pub/sub frames
@@ -160,6 +170,12 @@ export class RedisBillSync {
       payload: serialized,
       expiresAt: Date.now() + ttlSeconds * 1000,
     });
+  }
+
+  public async forgetBillState(billId: string): Promise<void> {
+    const key = getBillStateRedisKey(billId);
+    this.memoryCache.delete(key);
+    if (this.redisActive) await this.pubClient?.del(key).catch(() => undefined);
   }
 
   /**
@@ -284,6 +300,28 @@ export class RedisBillSync {
     }
 
     this.emitter.emit(channel, event);
+  }
+
+  /** Tells every open page (on every server instance) that a shared bill changed or was deleted. */
+  public async publishLive(billId: string, message: LiveMessage): Promise<void> {
+    const channel = getLiveChannel(billId);
+    if (this.redisActive && this.pubClient) {
+      try {
+        await this.pubClient.publish(channel, JSON.stringify(message));
+        return;
+      } catch {
+        // Fall back to this process only
+      }
+    }
+    this.emitter.emit(channel, message);
+  }
+
+  public subscribeLive(billId: string, listener: (message: LiveMessage) => void): () => void {
+    const channel = getLiveChannel(billId);
+    this.emitter.on(channel, listener);
+    return () => {
+      this.emitter.off(channel, listener);
+    };
   }
 
   /**

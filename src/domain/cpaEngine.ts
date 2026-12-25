@@ -3,18 +3,13 @@ import {
   classifyReceiptItemCategory,
   normalizeGeoPoint,
   type DbItemCategory,
-  type GeoPoint,
 } from "./anonymizer.js";
 import { foodPriceTracker } from "./foodPriceTracker.js";
 import type { BillMatrixItem, ContextualRecommendation } from "./types.js";
 
 /**
- * Native CPA Recommendation & Spatial Price Benchmarking Engine (`cpaEngine.ts`).
- *
- * 1. Builds parameterized PostGIS `ST_DWithin` spatial queries (1000m radius, SRID 4326)
- *    against `receipt_items` to discover nearby restaurants with lower dish prices.
- * 2. Generates native conversational CPA comparison snippets with promo code `SPLITTEL`.
- * 3. Renders standalone HTML widget containers (`renderCpaPromoCardHtml`) with CTA buttons.
+ * Compares the dishes of a bill with real prices nearby: receipts within 1 km from PostGIS first,
+ * the crowdsourced index second. No partners, promo codes or invented discounts.
  */
 
 export const DEFAULT_RADIUS_METERS = 1000;
@@ -182,197 +177,59 @@ export function formatCpaMoney(amount: number, currency: string): string {
   return `${formatted} ${sym}`;
 }
 
-const PROMO_DISCOUNT_PERCENT = 10;
-
-/**
- * Generates a native CPA recommendation card strictly from live PostGIS spatial benchmarks
- * or live crowdsourced `FoodPriceTracker` records. Returns `null` (explicit empty state)
- * when no cheaper live restaurant benchmark is available in the database.
- */
+/** Returns `null` when there is no cheaper place in the data. */
 export function generateCpaRecommendation(params: {
   title?: string;
-  grand_total: number;
   currency: string;
   items: BillMatrixItem[];
-  people_count: number;
-  publicBaseUrl?: string;
-  geo_location?: GeoPoint | null;
   nearbyBenchmarks?: NearbyRestaurantBenchmark[];
 }): ContextualRecommendation | null {
-  const {
-    title = "",
-    grand_total,
-    currency,
-    items,
-    publicBaseUrl,
-    nearbyBenchmarks = [],
-  } = params;
+  const { items, nearbyBenchmarks = [] } = params;
+  const currency = (params.currency || "RUB").trim().toUpperCase();
+  const here = (params.title ?? "").trim().toLowerCase();
+  if (items.length === 0) return null;
+  const average = items.reduce((sum, item) => sum + item.price, 0) / items.length;
 
-  if (!items || items.length === 0 || grand_total <= 0) {
-    return null;
-  }
+  const nearby = nearbyBenchmarks
+    .filter((b) => b.avg_price_cents > 0)
+    .map((b) => ({
+      name: b.restaurant_name,
+      price: b.avg_price_cents / 100,
+      distance: b.distance_meters as number | undefined,
+    }));
+  const crowd = foodPriceTracker
+    .getRecords({ currency })
+    .filter((r) => r.items.length > 0 && r.restaurant_name)
+    .map((r) => ({
+      name: r.restaurant_name!,
+      price: r.items.reduce((sum, i) => sum + i.price, 0) / r.items.length,
+      distance: undefined,
+    }));
 
-  const cur = (currency || "RUB").trim().toUpperCase();
-  const normalizedTitle = title.trim().toLowerCase();
-  const currentAvgItemCents =
-    (items.reduce((acc, item) => acc + item.price, 0) / items.length) * 100;
-
-  let partnerName: string | null = null;
-  let cheaperPct = 0;
-  let distanceMeters: number | undefined;
-  let averageAreaCheck = 0;
-
-  // 1. Primary source: Live PostGIS 1000m spatial radius benchmarks (`receipt_items`)
-  if (nearbyBenchmarks.length > 0) {
-    const candidate = nearbyBenchmarks.find(
-      (b) =>
-        b.avg_price_cents > 0 &&
-        b.avg_price_cents < currentAvgItemCents &&
-        b.restaurant_name.trim().toLowerCase() !== normalizedTitle
-    );
-    if (candidate) {
-      partnerName = candidate.restaurant_name;
-      distanceMeters = candidate.distance_meters;
-      const computedDiff = Math.round(
-        ((currentAvgItemCents - candidate.avg_price_cents) /
-          currentAvgItemCents) *
-          100
-      );
-      cheaperPct = Math.max(5, Math.min(50, computedDiff));
-      const allAvgCents =
-        nearbyBenchmarks.reduce((acc, b) => acc + b.avg_price_cents, 0) /
-        nearbyBenchmarks.length;
-      averageAreaCheck = Math.max(
-        1,
-        Math.round(((allAvgCents / 100) * items.length) / 5) * 5
-      );
-    }
-  }
-
-  // 2. Secondary source: Live crowdsourced FoodPriceTracker records (no static seeds)
-  if (!partnerName) {
-    const liveRecords = foodPriceTracker
-      .getRecords({ currency: cur })
+  const cheaper = (places: typeof nearby) =>
+    places
       .filter(
-        (r) =>
-          r.items.length > 0 &&
-          r.restaurant_name &&
-          r.restaurant_name !== "Anonymous Restaurant" &&
-          r.restaurant_name.trim().toLowerCase() !== normalizedTitle
-      );
+        (p) =>
+          p.price > 0 &&
+          p.price < average &&
+          p.name !== "Anonymous Restaurant" &&
+          p.name.trim().toLowerCase() !== here
+      )
+      .sort((a, b) => a.price - b.price)[0];
+  const place = cheaper(nearby) ?? cheaper(crowd);
+  const percent = place ? Math.round(((average - place.price) / average) * 100) : 0;
+  if (!place || percent < 5) return null;
 
-    let bestAvgPrice = currentAvgItemCents / 100;
-    for (const rec of liveRecords) {
-      const recAvg =
-        rec.items.reduce((acc, i) => acc + i.price, 0) / rec.items.length;
-      if (recAvg > 0 && recAvg < bestAvgPrice && rec.restaurant_name) {
-        bestAvgPrice = recAvg;
-        partnerName = rec.restaurant_name;
-      }
-    }
-
-    if (partnerName) {
-      const currentAvg = currentAvgItemCents / 100;
-      const computedDiff = Math.round(
-        ((currentAvg - bestAvgPrice) / currentAvg) * 100
-      );
-      cheaperPct = Math.max(5, Math.min(50, computedDiff));
-      const indexSummary = foodPriceTracker.getFoodPriceIndex(cur);
-      averageAreaCheck =
-        indexSummary.average_receipt_total > 0
-          ? Math.round(indexSummary.average_receipt_total)
-          : Math.round(grand_total);
-    }
-  }
-
-  // Explicit empty state when no live database / crowdsourced match exists
-  if (!partnerName || cheaperPct <= 0) {
-    return null;
-  }
-
-  const referenceCheck = averageAreaCheck > 0 ? averageAreaCheck : Math.round(grand_total);
-  const neighborBasePrice = Math.round(referenceCheck * (1 - cheaperPct / 100));
-  const finalPartnerPrice = Math.max(
-    1,
-    Math.round(neighborBasePrice * (1 - PROMO_DISCOUNT_PERCENT / 100))
-  );
-  const totalSavingsAmount = Math.max(1, referenceCheck - finalPartnerPrice);
-
-  const baseUrl = (
-    publicBaseUrl || "https://splittel-production.up.railway.app"
-  ).replace(/\/+$/, "");
-  const actionUrl = `${baseUrl}/r/partner-offer?code=SPLITTEL&partner=${encodeURIComponent(
-    partnerName
-  )}&currency=${encodeURIComponent(cur)}`;
-
-  const distanceNote =
-    typeof distanceMeters === "number" && distanceMeters > 0
-      ? ` (${distanceMeters} м от вас)`
-      : "";
-
-  const message = `Средний чек по базе района — ${formatCpaMoney(
-    referenceCheck,
-    cur
-  )}. В '${partnerName}'${distanceNote} аналогичный заказ на ${cheaperPct}% дешевле — ${formatCpaMoney(
-    finalPartnerPrice,
-    cur
-  )} (дополнительная скидка ${PROMO_DISCOUNT_PERCENT}% по промокоду SPLITTEL).`;
-
+  const distance = place.distance ? ` (${place.distance} м)` : "";
   return {
-    type: "partner_offer",
-    headline: "Сравнение цен по живой базе чеков (радиус 1 км)",
-    badge: `На ${cheaperPct}% дешевле • Промокод SPLITTEL`,
-    message,
-    restaurant_name: title || undefined,
-    average_area_check: referenceCheck,
-    partner_name: partnerName,
-    partner_price: finalPartnerPrice,
-    savings_percent: cheaperPct,
-    savings_amount: totalSavingsAmount,
-    promo_code: "SPLITTEL",
-    action_url: actionUrl,
-    cta_text: "Забронировать со скидкой",
+    type: "price_comparison",
+    headline: "Сравнение цен по чекам",
+    message: `В «${place.name}»${distance} блюдо в среднем стоит ${formatCpaMoney(place.price, currency)}, здесь ${formatCpaMoney(average, currency)}: на ${percent}% дешевле.`,
+    place_name: place.name,
+    ...(place.distance ? { distance_meters: place.distance } : {}),
+    average_dish_price: Number(place.price.toFixed(2)),
+    savings_percent: percent,
   };
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-/**
- * Server-side HTML renderer for the CPA native promo card container (`<div>` + CTA button).
- * Returns empty string when `recommendation` is null/undefined.
- */
-export function renderCpaPromoCardHtml(
-  recommendation: ContextualRecommendation | null | undefined
-): string {
-  if (!recommendation) {
-    return "";
-  }
-  const headline = escapeHtml(recommendation.headline);
-  const badge = escapeHtml(recommendation.badge ?? "CPA-партнер");
-  const message = escapeHtml(recommendation.message);
-  const promoCode = escapeHtml(recommendation.promo_code ?? "SPLITTEL");
-  const actionUrl = escapeHtml(recommendation.action_url ?? "#");
-  const ctaText = escapeHtml(
-    recommendation.cta_text ?? "Забронировать со скидкой"
-  );
-
-  return `<div class="cpa-promo-widget rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4" data-promo-code="${promoCode}">
-  <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-    <span class="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">💡 ${headline}</span>
-    <span class="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">${badge}</span>
-  </div>
-  <p class="text-xs leading-relaxed mb-3">${message}</p>
-  <a href="${actionUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center justify-center rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-500">
-    ${ctaText}
-  </a>
-</div>`;
 }
 
 /**

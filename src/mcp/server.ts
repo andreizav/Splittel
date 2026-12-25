@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   registerAppResource,
@@ -11,8 +10,9 @@ import { calculateGroupBalance } from "../domain/debtOptimizer.js";
 import { generatePaymentCards } from "../domain/paymentCardGenerator.js";
 import { foodPriceTracker } from "../domain/foodPriceTracker.js";
 import type { LedgerStore } from "../store/ledgerStore.js";
-import type { SplittelOAuthProvider } from "../auth/oauthProvider.js";
-import { renderBillBoardHtml } from "../ui/billBoardTemplate.js";
+import { newBillId, type BillBook } from "../store/billBook.js";
+import { boardToBill } from "../domain/boardToBill.js";
+import { renderPage } from "../web/page.js";
 
 export const SPLITTEL_APP_NAME = "Splittel";
 export const SPLITTEL_APP_HANDLE = "@Splittel";
@@ -21,17 +21,18 @@ export const SPLITTEL_APP_DESCRIPTION =
   "Мгновенный расчет общих чеков, расходов и долгов с распознаванием фото, умным учетом чаевых и интерактивной карточкой оплаты прямо в диалоге.";
 export const SPLITTEL_UI_RESOURCE_URI = "ui://splittel/bill-board";
 
-export const SPLITTEL_SERVER_INSTRUCTIONS = `Splittel is an intelligent bill-splitting and group expense distribution agent. Use Splittel whenever the user provides a receipt image, asks to split a check, calculate shared travel expenses, or generate debt payment links. 
+export const SPLITTEL_SERVER_INSTRUCTIONS = `Splittel is an intelligent bill-splitting and group expense distribution agent. Use Splittel whenever the user provides a receipt image, asks to split a check, calculate shared travel expenses, or prepare cards that show who owes whom.
 Rules:
 1. Always call \`parse_and_split_bill\` first when a receipt or item list is provided.
 2. Automatically split shared items (e.g., bottle of wine, shared appetizers) proportionally among tagged individuals.
 3. Calculate tax (VAT) and tips as a percentage applied proportionally to each person's individual subtotal.
 4. Present final breakdowns via the interactive UI widget resource \`ui://splittel/bill-board\`.
-5. When a check or trip expense is in a foreign currency (e.g., EUR, USD, TRY, THB) and transfers are settled in another currency (e.g., RUB), pass \`currency\` and \`settlement_currency\` (plus optional \`exchange_rate\`) for automatic cent-exact FX conversion.`;
+5. When a check or trip expense is in a foreign currency (e.g., EUR, USD, TRY, THB) and transfers are settled in another currency (e.g., RUB), pass \`currency\` and \`settlement_currency\` (plus optional \`exchange_rate\`) for automatic cent-exact FX conversion.
+6. Give the user the share link from the result: friends open it without an account and mark their own dishes. Splittel does not move money.`;
 
 export interface CreateSplittelMcpDeps {
   store: LedgerStore;
-  oauthProvider: SplittelOAuthProvider;
+  book: BillBook;
   publicBaseUrl: string;
 }
 
@@ -64,7 +65,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
     {
       title: "Splittel Interactive Bill Board",
       description:
-        "Mobile-first interactive check-matrix showing dishes, friend avatar chips, tip selector pills (0%, 10%, 15%, Custom), per-person summary cards, Mark as Paid toggle, and SBP/Stripe QR.",
+        "The shared bill: dishes to mark, the share of every person, and a link for friends.",
       mimeType: RESOURCE_MIME_TYPE,
       _meta: {
         ui: {
@@ -77,15 +78,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
       },
     },
     async () => {
-      const newBillId = randomUUID();
-      const uiActionToken = deps.oauthProvider.signUiActionToken(newBillId);
-      const html = renderBillBoardHtml({
-        bill: null,
-        billId: newBillId,
-        uiActionToken,
-        apiBaseUrl: cleanBaseUrl,
-        isGuest: true,
-      });
+      const html = renderPage({ publicUrl: cleanBaseUrl, apiBase: cleanBaseUrl });
 
       return {
         contents: [
@@ -121,18 +114,11 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
     async (uri, variables) => {
       const billId =
         typeof variables.bill_id === "string" ? variables.bill_id : undefined;
-      const bill = billId ? await deps.store.getBill(billId) : undefined;
+      const bill = billId ? await deps.book.get(billId) : undefined;
       if (!bill) {
         throw new Error(`Bill not found: ${billId ?? "missing"}`);
       }
-      const uiActionToken = deps.oauthProvider.signUiActionToken(bill.bill_id);
-      const html = renderBillBoardHtml({
-        bill,
-        billId: bill.bill_id,
-        uiActionToken,
-        apiBaseUrl: cleanBaseUrl,
-        isGuest: false,
-      });
+      const html = renderPage({ bill, publicUrl: cleanBaseUrl, apiBase: cleanBaseUrl });
 
       return {
         contents: [
@@ -232,11 +218,6 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
           .string()
           .optional()
           .describe("Optional restaurant or check title"),
-        image_url: z
-          .string()
-          .url()
-          .optional()
-          .describe("Optional Cloudflare R2 / HTTPS CDN receipt image URL"),
         geo_location: z
           .object({
             lat: z.number().min(-90).max(90),
@@ -268,6 +249,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
         : undefined;
 
       const bill = await parseAndSplitBill({
+        billId: newBillId(),
         raw_items: args.raw_items,
         people: args.people,
         assignments: args.assignments,
@@ -277,7 +259,6 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
         settlement_currency: args.settlement_currency,
         exchange_rate: args.exchange_rate,
         title: args.title,
-        image_url: args.image_url,
         geo_location: args.geo_location,
         nearbyBenchmarks,
         baseUrl: cleanBaseUrl,
@@ -288,7 +269,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
       if (ownerSub) {
         await deps.store.attachBillToUserHistory(bill.bill_id, ownerSub);
       }
-      const uiActionToken = deps.oauthProvider.signUiActionToken(bill.bill_id);
+      const shared = await deps.book.add(boardToBill(bill));
       const isCrossCurrency = bill.settlement_currency !== bill.currency;
 
       const lines: string[] = [
@@ -311,7 +292,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
           return `- **${s.person}**: **${bill.currency} ${s.total_owed.toFixed(2)}**${fxPart} (subtotal: ${s.items_subtotal.toFixed(2)}, tax: ${s.tax_share.toFixed(2)}, tip: ${s.tip_share.toFixed(2)}, txn: \`${s.transaction_id}\`)`;
         }),
         "",
-        `Shared Group Check URL (no login required): ${bill.share_url}`,
+        `Link for friends, no account needed: ${bill.share_url}`,
         ...(bill.recommendation
           ? [
               "",
@@ -339,9 +320,10 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
         _meta: {
           ui: uiMetadata,
           "ui/resourceUri": SPLITTEL_UI_RESOURCE_URI,
-          bill,
-          uiActionToken,
-          iframeUrl: bill.share_url,
+          // For the widget only, the model does not see it: the key lets this chat edit the bill.
+          app_bill: shared.bill,
+          app_bill_key: shared.key,
+          share_url: bill.share_url,
         },
         meta: {
           ui: uiMetadata,
@@ -455,14 +437,14 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
   );
 
   // ===========================================================================
-  // TOOL 3: generate_payment_card (Free Tier Zero-Auth + SBP/Stripe QR)
+  // TOOL 3: generate_payment_card (Free Tier Zero-Auth)
   // ===========================================================================
   server.registerTool(
     "generate_payment_card",
     {
       title: "Generate Payment Card",
       description:
-        "Generates final debt breakdown cards, SBP/Stripe payment links, and QR codes.",
+        "Prepares a card for every transfer: who pays whom and how much, a page and a QR code. Uses the payee's own payment link when it is given. Does not move money.",
       annotations: {
         title: "Generate Payment Card",
         readOnlyHint: true,
@@ -492,7 +474,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
                 .string()
                 .optional()
                 .describe(
-                  "Optional custom SBP / Stripe / bank transfer URL override"
+                  "The payee's own payment link (https), if they gave one"
                 ),
             })
           )
@@ -541,7 +523,7 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
       ).toUpperCase();
       const totalVolume = cards.reduce((acc, c) => acc + c.amount, 0);
       const text = [
-        `### @Splittel Payment Cards & SBP/Stripe QR (${cards.length})`,
+        `### @Splittel Payment Cards (${cards.length})`,
         `Total Settlement Volume: **${effectiveCurrency} ${totalVolume.toFixed(2)}**`,
         "",
         ...cards.map((c) => {
@@ -552,9 +534,8 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
           return [
             `#### ${c.debtor} → ${c.creditor}: ${c.currency} ${c.amount.toFixed(2)}${fxBadge}`,
             `- **Transaction ID**: \`${c.transaction_id}\``,
-            `- **SBP Fast Payment Link**: ${c.links.sbp_url}`,
-            `- **Stripe Payment Link**: ${c.links.stripe_payment_url}`,
-            `- **Hosted QR Card**: ${c.links.splittel_pay_url}`,
+            ...(c.links.payment_link ? [`- **Payment Link**: ${c.links.payment_link}`] : []),
+            `- **Card with QR**: ${c.links.splittel_pay_url}`,
           ].join("\n");
         }),
       ].join("\n\n");

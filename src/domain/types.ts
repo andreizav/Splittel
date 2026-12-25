@@ -8,6 +8,8 @@ export interface RawReceiptItem {
   item_name: string;
   price: number;
   quantity?: number;
+  /** Printed amount of the whole line, when the receipt shows it. */
+  line_total?: number;
   claimedBy?: ItemClaimant[];
 }
 
@@ -35,8 +37,6 @@ export type TransactionStatus = "PENDING" | "PAID" | "CANCELLED";
 
 export interface PersonPaymentOptions {
   pay_url: string;
-  sbp_link: string;
-  stripe_link: string;
   qr_code_data_uri: string;
 }
 
@@ -56,20 +56,15 @@ export interface PersonBillSummary {
   payment: PersonPaymentOptions;
 }
 
+/** A cheaper place from receipts of other people; only measured prices, never an advert. */
 export interface ContextualRecommendation {
-  type: "price_comparison" | "partner_offer";
+  type: "price_comparison";
   headline: string;
-  badge?: string;
   message: string;
-  restaurant_name?: string;
-  average_area_check?: number;
-  partner_name?: string;
-  partner_price?: number;
-  savings_percent?: number;
-  savings_amount?: number;
-  promo_code?: string;
-  action_url?: string;
-  cta_text?: string;
+  place_name: string;
+  distance_meters?: number;
+  average_dish_price: number;
+  savings_percent: number;
 }
 
 export interface ReceiptSnippetRecord {
@@ -98,7 +93,6 @@ export interface ParsedBillBoard {
   exchange_rate: number;
   created_at: string;
   owner_sub?: string;
-  image_url?: string | null;
   geo_location?: { lat: number; lng: number } | null;
   share_url: string;
   raw_items: BillMatrixItem[];
@@ -155,8 +149,8 @@ export interface GroupBalanceResult {
 export interface PaymentTransferLinks {
   primary_payment_url: string;
   splittel_pay_url: string;
-  sbp_url: string;
-  stripe_payment_url: string;
+  /** The payee's own link, when it was given. */
+  payment_link?: string;
 }
 
 export interface PaymentCard {
