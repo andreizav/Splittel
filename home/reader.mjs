@@ -81,7 +81,8 @@ async function askModel(request) {
       reasoning_effort: "none",
       max_tokens: Math.min(Number(request.max_tokens) || 4000, 4000),
     }),
-    signal: AbortSignal.timeout(120_000),
+    // Nobody waits longer: the server reads the receipt itself after 45 seconds.
+    signal: AbortSignal.timeout(50_000),
   });
   if (!res.ok) throw new Error(`the model answered ${res.status}`);
   return String((await res.json()).choices[0].message.content ?? "");

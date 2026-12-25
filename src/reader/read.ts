@@ -8,8 +8,8 @@ import { betterReceipt } from "./lines.js";
 import { preparePhoto } from "./photo.js";
 import { hebrewLines, modelRequest, receiptFromAnswer } from "./receipt.js";
 
-/** A long receipt takes the model about half a minute, the first one after a pause a bit more. */
-const PATIENCE_MS = 75_000;
+/** Usually 5 to 20 seconds, a long receipt takes about half a minute. */
+const PATIENCE_MS = 45_000;
 
 /**
  * Reads a receipt with the model at home. When it is off, the text recognition on this server

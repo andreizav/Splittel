@@ -22,6 +22,8 @@ const SILENCE_MS = 35_000;
 const MAX_QUEUE = 4;
 /** A free program takes a photo at once. Nobody came: it has just been switched off. */
 const PICK_UP_MS = 6_000;
+/** After an answer that came too late the next guests do not wait: a laptop on battery can be ten times slower. */
+const REST_MS = 10 * 60_000;
 
 /**
  * Where photos wait for the model. The model runs on a computer at home that nobody can call from
@@ -33,6 +35,7 @@ export class ReaderDesk {
   private readonly waiting = new Set<(job?: Job) => void>();
   private readonly working = new Set<string>();
   private lastSeen = 0;
+  private restUntil = 0;
 
   constructor(
     private readonly holdMs = HOLD_MS,
@@ -40,6 +43,7 @@ export class ReaderDesk {
   ) {}
 
   get online(): boolean {
+    if (Date.now() < this.restUntil) return false;
     return this.waiting.size > 0 || this.working.size > 0 || Date.now() - this.lastSeen < SILENCE_MS;
   }
 
@@ -59,7 +63,10 @@ export class ReaderDesk {
         if (at >= 0) this.queue.splice(at, 1);
         resolve(answer);
       };
-      const timer = setTimeout(giveUp, timeoutMs);
+      const timer = setTimeout(() => {
+        if (this.working.has(job.id)) this.restUntil = Date.now() + REST_MS;
+        finish();
+      }, timeoutMs);
       const pickUp = setTimeout(() => {
         if (this.working.size === 0) finish();
       }, this.pickUpMs);

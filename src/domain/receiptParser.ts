@@ -957,17 +957,46 @@ export interface RecognizedLine {
   sure: number;
 }
 
+interface Word {
+  text: string;
+  confidence: number;
+  bbox: { x0: number; x1: number; y0: number; y1: number };
+}
+
+/** A right word has 90 and more, a wrong one mostly below 80. */
+export const SURE_WORD = 80;
+const isDoubtful = ({ text, confidence }: Word) =>
+  /\p{L}/u.test(text) ? confidence < SURE_WORD : /^[^\d₪$€₽£]{2,}$/u.test(text);
+
 /** Lines of a receipt. This mode keeps every name in one line with its numbers. */
 export async function recognizeLines(photo: Buffer, langs: "heb+eng" | "rus+eng"): Promise<RecognizedLine[]> {
-  const { lines } = await runPooledRecognition(await preprocessReceiptImageForOcr(photo), langs, "6");
-  return lines;
+  const prepared = await preprocessReceiptImageForOcr(photo);
+  let { words: rows } = await runPooledRecognition(prepared, langs, "6");
+  if (langs === "heb+eng" && rows.some((row) => row.some(isDoubtful)) && /[א-ת]/u.test(JSON.stringify(rows))) {
+    // With English allowed a Hebrew word sometimes turns into Latin letters; alone Hebrew reads it.
+    const hebrew = (await runPooledRecognition(prepared, "heb", "6")).words.flat();
+    rows = rows.map((row) => row.flatMap((word) => (isDoubtful(word) ? replacement(word, hebrew) : [word])));
+  }
+  return rows.map((row) => ({
+    text: row.map((word) => word.text).join(" "),
+    sure: Math.min(100, ...row.map((word) => (isDoubtful(word) ? Math.min(word.confidence, SURE_WORD - 1) : 100))),
+  }));
+}
+
+/** What the other recognition has seen in the same place, if it is sure. */
+function replacement(word: Word, others: Word[]): Word[] {
+  const found = others.filter(({ bbox }) => {
+    const [x, y] = [(bbox.x0 + bbox.x1) / 2, (bbox.y0 + bbox.y1) / 2];
+    return x > word.bbox.x0 && x < word.bbox.x1 && y > word.bbox.y0 && y < word.bbox.y1;
+  });
+  return found.length > 0 && !found.some(isDoubtful) && found.some((w) => /[א-ת]/u.test(w.text)) ? found : [word];
 }
 
 async function runPooledRecognition(
   imageBuffer: Buffer,
   langs: string,
   pageSegMode: "4" | "6" | "3" = "4"
-): Promise<{ text: string; confidence: number; lines: RecognizedLine[] }> {
+): Promise<{ text: string; confidence: number; words: Word[][] }> {
   const entry = getOrCreatePooledWorker(langs);
 
   const task = entry.queue.then(async () => {
@@ -988,13 +1017,14 @@ async function runPooledRecognition(
     return {
       text: ret.data.text || "",
       confidence: typeof ret.data.confidence === "number" ? ret.data.confidence : 0,
-      lines: (ret.data.blocks ?? [])
+      words: (ret.data.blocks ?? [])
         .flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines))
-        .map(({ words }) => ({
-          text: words.map((word) => word.text.replace(/\p{Cf}/gu, "")).join(" ").trim(),
-          sure: Math.min(100, ...words.filter((w) => /\p{L}/u.test(w.text)).map((w) => w.confidence)),
-        }))
-        .filter((line) => line.text),
+        .map((line) =>
+          line.words
+            .map(({ text, confidence, bbox }) => ({ text: text.replace(/\p{Cf}/gu, "").trim(), confidence, bbox }))
+            .filter((word) => word.text)
+        )
+        .filter((row) => row.length > 0),
     };
   });
 

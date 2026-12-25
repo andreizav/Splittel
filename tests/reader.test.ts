@@ -42,7 +42,12 @@ describe("The desk where photos wait for the model at home", () => {
   it("gives up when the model is slow, the phone cancels or too many photos wait", async () => {
     const desk = new ReaderDesk(5);
     expect(await desk.next()).toBeUndefined();
-    expect(await desk.ask(ASK, 10)).toBeUndefined();
+    const late = new ReaderDesk(5);
+    await late.next();
+    const slow = late.ask(ASK, 10);
+    await late.next();
+    expect(await slow).toBeUndefined();
+    expect(late.online).toBe(false);
     const left = new ReaderDesk(5, 5);
     await left.next();
     expect(left.online).toBe(true);
@@ -64,12 +69,11 @@ describe("The bill made from the answer of the model", () => {
     const lines = [line("פיצה נאפולי"), line("פיצה מרגריטה 1 0 ₪"), line("תוספת גבינת צידר 1 00", 68), line("הנחה -24.50")];
     const receipt = receiptFromAnswer(
       JSON.stringify({
-        title: "ילופאנ הציפ",
-        title_line: 1,
+        title: "פיצה אנפאלי",
         currency: "ILS",
         items: [
-          { line: 2, name: "הציפ מרגריטה", qty: 1, price: 56 },
-          { line: 3, name: "תוספת גבינת צ'דר", qty: 2, price: 16 },
+          "L2 | x1 | 56.00 | הציפ מרגריטה",
+          "L9 | x2 | 16.00 | תוספת גבינת צ'דר",
         ],
         service: 24.5,
         tax: 0,
@@ -112,7 +116,7 @@ describe("The bill made from the answer of the model", () => {
       JSON.stringify({
         title: "Bar",
         currency: "usd",
-        items: [{ name: "Beer", qty: 3, price: 8 }],
+        items: ["x3 | 8.00 | Beer"],
         service: 0,
         tax: 0,
         discount: 0,
@@ -131,8 +135,8 @@ describe("The bill made from the answer of the model", () => {
   it("shows recognized lines to the model only for Hebrew", () => {
     expect(hebrewLines([line("Борщ со сметаной 2 76"), line("אבגד הוזחטי", 20)])).toEqual([]);
     const lines = hebrewLines([line("סלט ירקות קצוץ 1 38.00")]);
-    expect(JSON.stringify(modelRequest(Buffer.from("x"), lines))).toContain("1: סלט ירקות קצוץ");
-    expect(JSON.stringify(modelRequest(Buffer.from("x"), []))).not.toContain("title_line");
+    expect(JSON.stringify(modelRequest(Buffer.from("x"), lines))).toContain("L1: סלט ירקות קצוץ");
+    expect(JSON.stringify(modelRequest(Buffer.from("x"), []))).not.toContain("<lines>");
   });
 });
 
@@ -224,7 +228,7 @@ describe("The way of a photo: phone, server, program at home and back", () => {
     const answer = JSON.stringify({
       title: "Bar",
       currency: "EUR",
-      items: [{ name: "Beer", qty: 2, price: 9 }],
+      items: ["x2 | 9.00 | Beer"],
       service: 1,
       tax: 0,
       discount: 0,
