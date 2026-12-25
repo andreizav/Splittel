@@ -26,7 +26,10 @@ export interface WebDeps {
 /** Android opens links to this site in the app when the app is signed with one of these keys. */
 const ANDROID_APP = {
   package: "com.andreizav.splittel",
-  fingerprints: [] as string[],
+  fingerprints: [
+    // The upload key (~/Documents/splittel-play), for builds installed by hand.
+    "D9:1E:EA:3D:0D:6F:E2:69:82:2E:57:CD:3A:6C:C5:00:96:F5:5A:C3:DA:D0:18:B9:D3:CC:E2:B3:C9:93:18:67",
+  ],
 };
 
 const MANIFEST = {
@@ -114,20 +117,16 @@ export function createWebRouter(deps: WebDeps): Router {
     res.type("text").send("User-agent: *\nDisallow: /b/\nDisallow: /pay/\nDisallow: /api/\n");
   });
   router.get("/.well-known/assetlinks.json", (_req, res) => {
-    res.json(
-      ANDROID_APP.fingerprints.length === 0
-        ? []
-        : [
-            {
-              relation: ["delegate_permission/common.handle_all_urls"],
-              target: {
-                namespace: "android_app",
-                package_name: ANDROID_APP.package,
-                sha256_cert_fingerprints: ANDROID_APP.fingerprints,
-              },
-            },
-          ]
-    );
+    res.json([
+      {
+        relation: ["delegate_permission/common.handle_all_urls"],
+        target: {
+          namespace: "android_app",
+          package_name: ANDROID_APP.package,
+          sha256_cert_fingerprints: ANDROID_APP.fingerprints,
+        },
+      },
+    ]);
   });
 
   // ----------------------------------------------------------- shared bills

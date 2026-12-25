@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The app is the website in a full-screen Chrome window (Trusted Web Activity).
+def host = 'splittel-production.up.railway.app'
+
+// The upload key lives outside of the repository; `scripts/build-android.sh` passes its place.
+def signing = new Properties()
+def signingFile = System.getenv('SPLITTEL_SIGNING_PROPERTIES')
+if (signingFile) file(signingFile).withInputStream { signing.load(it) }
+
+android {
+    namespace = 'com.andreizav.splittel'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'com.andreizav.splittel'
+        minSdk = 24
+        targetSdk = 36
+        // Google Play takes every number once: raise it for each upload.
+        versionCode = 1
+        versionName = '1.0.0'
+
+        resValue 'string', 'host', host
+        resValue 'string', 'launch_url', "https://$host/?source=app"
+        resValue 'string', 'manifest_url', "https://$host/manifest.webmanifest"
+        // Lets Chrome check that the app and the site have one owner; the site answers in /.well-known/assetlinks.json.
+        resValue 'string', 'asset_statements', """[{\\"relation\\":[\\"delegate_permission/common.handle_all_urls\\"],\\"target\\":{\\"namespace\\":\\"web\\",\\"site\\":\\"https://$host\\"}}]"""
+    }
+    if (signingFile) {
+        signingConfigs {
+            release {
+                storeFile = new File(file(signingFile).parentFile, signing['storeFile'])
+                storePassword = signing['storePassword']
+                keyAlias = signing['keyAlias']
+                keyPassword = signing['storePassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (signingFile) signingConfig = signingConfigs.release
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+    androidResources {
+        // The languages of the site; without this Google Play lists every language of the libraries.
+        localeFilters += ['en', 'ru', 'iw']
+    }
+    dependenciesInfo {
+        includeInApk = false
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

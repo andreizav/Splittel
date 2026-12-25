@@ -1,5 +1,5 @@
 // Draws every icon from one shape. Run by hand after changing it: node scripts/make-icons.mjs
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
@@ -36,4 +36,47 @@ await Promise.all([
   sharp(svg(`<g transform="translate(344 59)">${bigger}</g>`, { w: 1200, h: 630, bg: GREEN }))
     .png()
     .toFile(`${icons}/preview.png`),
+]);
+
+// The same mark for Android, as vector drawings.
+const paper = (x, y) =>
+  `M${x},${y + 246}V${y + 18}a18,18 0,0 1,18 -18h80a18,18 0,0 1,18 18V${y + 246}` +
+  "l-19.333,26l-19.333,-26l-19.333,26l-19.333,-26l-19.333,26l-19.335,-26z";
+const bars = (x, y, from, to) =>
+  [66, 118, 170]
+    .map((dy, i) => {
+      const width = (i === 0 ? 0.62 : 1) * (to - from) - 18;
+      return `M${x + from + 9},${y + dy}h${width}a9,9 0,0 1,0 18h${-width}a9,9 0,0 1,0 -18z`;
+    })
+    .join("");
+const left = [134, 104, 26, 92];
+const right = [262, 136, 24, 90];
+const path = (data, colour, rule = "") => `        <path android:fillColor="${colour}"${rule} android:pathData="${data}" />`;
+const vector = (size, scale, paths) => `<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn by scripts/make-icons.mjs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="${size}dp"
+    android:height="${size}dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="${scale}" android:scaleY="${scale}">
+${paths.join("\n")}
+    </group>
+</vector>
+`;
+const coloured = (papers, inks) => [
+  path(paper(left[0], left[1]), papers[0]),
+  path(bars(...left), inks[0]),
+  path(paper(right[0], right[1]), papers[1]),
+  path(bars(...right), inks[1]),
+];
+const cut = [left, right].map((h) => path(paper(h[0], h[1]) + bars(...h), "#FFFFFFFF", ' android:fillType="evenOdd"'));
+const res = `${root}android/app/src/main/res`;
+await Promise.all([
+  // Launchers show the middle 72 of 108 dp.
+  writeFile(`${res}/drawable/ic_mark.xml`, vector(108, 0.72, coloured(["#FFFFFFFF", "#FF8FF0C4"], ["#FF0B7A55", "#FF0B5C41"]))),
+  writeFile(`${res}/drawable/ic_mark_mono.xml`, vector(108, 0.72, cut)),
+  writeFile(`${res}/drawable/splash.xml`, vector(200, 1, coloured(["#FF0B7A55", "#FF5FD6A5"], ["#FFFFFFFF", "#FF06281B"]))),
+  // Android 7 has no adaptive icons.
+  png(svg(bigger, { bg: GREEN, radius: 116 }), 192, `${res}/mipmap-xxhdpi/ic_launcher.png`),
 ]);

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawn by scripts/make-icons.mjs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.72" android:scaleY="0.72">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M134,350V122a18,18 0,0 1,18 -18h80a18,18 0,0 1,18 18V350l-19.333,26l-19.333,-26l-19.333,26l-19.333,-26l-19.333,26l-19.335,-26zM169,170h22.92a9,9 0,0 1,0 18h-22.92a9,9 0,0 1,0 -18zM169,222h48a9,9 0,0 1,0 18h-48a9,9 0,0 1,0 -18zM169,274h48a9,9 0,0 1,0 18h-48a9,9 0,0 1,0 -18z" />
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M262,382V154a18,18 0,0 1,18 -18h80a18,18 0,0 1,18 18V382l-19.333,26l-19.333,-26l-19.333,26l-19.333,-26l-19.333,26l-19.335,-26zM295,202h22.92a9,9 0,0 1,0 18h-22.92a9,9 0,0 1,0 -18zM295,254h48a9,9 0,0 1,0 18h-48a9,9 0,0 1,0 -18zM295,306h48a9,9 0,0 1,0 18h-48a9,9 0,0 1,0 -18z" />
+    </group>
+</vector>

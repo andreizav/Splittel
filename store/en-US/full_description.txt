@@ -1,0 +1,25 @@
+Dinner with friends, one receipt, and everyone had something different. Splittel works out who pays how much.
+
+1. Take a photo of the receipt. The app reads the dishes and prices, you check them.
+2. Send friends the link in WhatsApp or show a QR code.
+3. Everyone marks what they had and sees their own total.
+
+What it can do
+• Reads receipts in English, Russian and Hebrew
+• Friends need no app and no sign-up: the link opens in any phone browser
+• Marks appear on everyone's screen right away
+• A shared dish is divided between those who marked it; several portions are counted one by one
+• Tip, service, tax and discount are divided in proportion to what each person ordered
+• Dishes nobody marked can be split equally between everyone
+• You can mark dishes for a friend whose phone is out of battery
+• Works in shekels, dollars, euros and other currencies
+• Light and dark theme
+
+Shares always add up to the total of the bill, to the last cent.
+
+Splittel only counts. It does not take or send money: pay each other the way you are used to.
+
+Privacy
+No accounts and no ads. Google Gemini reads the photo of the receipt, and we do not keep the photo. Anyone who has the link can see the bill and the names in it. A bill is erased 90 days after its last change, and its author can delete it at any time.
+
+Reading a receipt and sharing a bill need an internet connection. The app can misread a crumpled or faded receipt, so check the lines before you send the link.
