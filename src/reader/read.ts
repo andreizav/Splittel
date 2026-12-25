@@ -1,9 +1,10 @@
 import {
-  recognizeHebrewLines,
+  recognizeLines,
   recognizeReceiptImage,
   type ParsedReceiptData,
 } from "../domain/receiptParser.js";
 import type { ReaderDesk } from "./desk.js";
+import { betterReceipt } from "./lines.js";
 import { preparePhoto } from "./photo.js";
 import { hebrewLines, modelRequest, receiptFromAnswer } from "./receipt.js";
 
@@ -22,11 +23,13 @@ export async function readReceipt(
 ): Promise<ParsedReceiptData> {
   const paper = await preparePhoto(photo).catch(() => undefined);
   if (!paper) return { rawText: "", items: [], taxAmount: 0, ocrFailed: true };
+  const recognized = await recognizeLines(paper, "heb+eng").catch(() => []);
   if (desk.online) {
-    const lines = hebrewLines(await recognizeHebrewLines(paper).catch(() => []));
+    const lines = hebrewLines(recognized);
     const answer = await desk.ask(modelRequest(paper, lines), PATIENCE_MS, signal);
     const receipt = answer && receiptFromAnswer(answer, lines, currency);
     if (receipt) return receipt;
   }
-  return recognizeReceiptImage(paper, { currencyHint: currency });
+  const other = hebrewLines(recognized).length > 0 ? [] : await recognizeLines(paper, "rus+eng").catch(() => []);
+  return betterReceipt([recognized, other], currency) ?? recognizeReceiptImage(paper, { currencyHint: currency });
 }

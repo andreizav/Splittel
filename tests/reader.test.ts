@@ -8,6 +8,7 @@ import { createSplittelRuntime, type SplittelRuntime } from "../src/app.js";
 import { loadConfig } from "../src/config/env.js";
 import type { RecognizedLine } from "../src/domain/receiptParser.js";
 import { ReaderDesk, type ModelRequest } from "../src/reader/desk.js";
+import { receiptFromLines } from "../src/reader/lines.js";
 import { preparePhoto } from "../src/reader/photo.js";
 import { hebrewLines, modelRequest, receiptFromAnswer, settle, spell } from "../src/reader/receipt.js";
 
@@ -42,6 +43,10 @@ describe("The desk where photos wait for the model at home", () => {
     const desk = new ReaderDesk(5);
     expect(await desk.next()).toBeUndefined();
     expect(await desk.ask(ASK, 10)).toBeUndefined();
+    const left = new ReaderDesk(5, 5);
+    await left.next();
+    expect(left.online).toBe(true);
+    expect(await left.ask(ASK, 60_000)).toBeUndefined();
     const stop = new AbortController();
     const cancelled = desk.ask(ASK, 60_000, stop.signal);
     stop.abort();
@@ -128,6 +133,26 @@ describe("The bill made from the answer of the model", () => {
     const lines = hebrewLines([line("סלט ירקות קצוץ 1 38.00")]);
     expect(JSON.stringify(modelRequest(Buffer.from("x"), lines))).toContain("1: סלט ירקות קצוץ");
     expect(JSON.stringify(modelRequest(Buffer.from("x"), []))).not.toContain("title_line");
+  });
+});
+
+describe("A receipt read without the model", () => {
+  it("finds dishes, quantities, service and the total in recognized lines", () => {
+    const lines = ["בורגר בר", "12/12/2026 21:40", "המבורגר 220 גרם 2 136.00", "2 Beer Heineken 58.00 ₪", "שירות 12% 23.28", 'סה"כ לתשלום 217.28', "אשראי 217.28"];
+    expect(receiptFromLines(lines.map((l) => line(l)), "USD")).toMatchObject({
+      title: "בורגר בר",
+      detectedCurrency: "ILS",
+      items: [
+        { item_name: "המבורגר 220 גרם", quantity: 2, line_total: 136 },
+        { item_name: "Beer Heineken", quantity: 2, line_total: 58 },
+      ],
+      serviceCharge: 23.28,
+      total: 217.28,
+    });
+  });
+
+  it("finds nothing where there is no receipt", () => {
+    expect(receiptFromLines([line("Hello"), line("12:40")], "ILS")).toBeUndefined();
   });
 });
 

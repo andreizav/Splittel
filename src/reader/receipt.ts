@@ -46,10 +46,14 @@ const HEBREW = /[א-ת]/u;
 /** A right word has 90 and more, a wrong one below 70. */
 const SURE = 80;
 
+/** How much of the text can be trusted: the wrong alphabet gives few such letters. */
+export function sureLetters(lines: RecognizedLine[], alphabet = /\p{L}/gu): number {
+  return lines.reduce((sum, l) => sum + (l.sure >= SURE ? (l.text.match(alphabet)?.length ?? 0) : 0), 0);
+}
+
 /** Lines that help with Hebrew names, none for other languages: those the model reads better alone. */
 export function hebrewLines(recognized: RecognizedLine[]): RecognizedLine[] {
-  const letters = recognized.filter((l) => l.sure >= SURE).flatMap((l) => l.text.match(/[א-ת]/gu) ?? []);
-  return letters.length < 8 ? [] : recognized.slice(0, 150);
+  return sureLetters(recognized, /[א-ת]/gu) < 8 ? [] : recognized.slice(0, 150);
 }
 
 export function modelRequest(photo: Buffer, lines: RecognizedLine[]): ModelRequest {

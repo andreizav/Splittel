@@ -957,9 +957,9 @@ export interface RecognizedLine {
   sure: number;
 }
 
-/** Lines of a Hebrew receipt. This mode keeps every name in one line with its numbers. */
-export async function recognizeHebrewLines(photo: Buffer): Promise<RecognizedLine[]> {
-  const { lines } = await runPooledRecognition(await preprocessReceiptImageForOcr(photo), "heb+eng", "6");
+/** Lines of a receipt. This mode keeps every name in one line with its numbers. */
+export async function recognizeLines(photo: Buffer, langs: "heb+eng" | "rus+eng"): Promise<RecognizedLine[]> {
+  const { lines } = await runPooledRecognition(await preprocessReceiptImageForOcr(photo), langs, "6");
   return lines;
 }
 

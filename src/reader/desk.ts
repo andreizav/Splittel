@@ -20,6 +20,8 @@ type Finish = (answer?: string) => void;
 const HOLD_MS = 20_000;
 const SILENCE_MS = 35_000;
 const MAX_QUEUE = 4;
+/** A free program takes a photo at once. Nobody came: it has just been switched off. */
+const PICK_UP_MS = 6_000;
 
 /**
  * Where photos wait for the model. The model runs on a computer at home that nobody can call from
@@ -32,7 +34,10 @@ export class ReaderDesk {
   private readonly working = new Set<string>();
   private lastSeen = 0;
 
-  constructor(private readonly holdMs = HOLD_MS) {}
+  constructor(
+    private readonly holdMs = HOLD_MS,
+    private readonly pickUpMs = PICK_UP_MS
+  ) {}
 
   get online(): boolean {
     return this.waiting.size > 0 || this.working.size > 0 || Date.now() - this.lastSeen < SILENCE_MS;
@@ -46,6 +51,7 @@ export class ReaderDesk {
       const giveUp = () => finish();
       const finish: Finish = (answer) => {
         clearTimeout(timer);
+        clearTimeout(pickUp);
         signal?.removeEventListener("abort", giveUp);
         this.open.delete(job.id);
         this.working.delete(job.id);
@@ -54,6 +60,9 @@ export class ReaderDesk {
         resolve(answer);
       };
       const timer = setTimeout(giveUp, timeoutMs);
+      const pickUp = setTimeout(() => {
+        if (this.working.size === 0) finish();
+      }, this.pickUpMs);
       signal?.addEventListener("abort", giveUp, { once: true });
       this.open.set(job.id, finish);
       this.queue.push(job);
