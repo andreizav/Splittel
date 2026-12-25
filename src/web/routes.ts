@@ -27,6 +27,10 @@ export interface WebDeps {
 const ANDROID_APP = {
   package: "com.andreizav.splittel",
   fingerprints: [
+    // Google Play signs the app: the current key, its post-quantum part and the first key.
+    "85:94:B4:99:28:05:3F:0F:98:96:79:40:72:6F:41:F9:ED:37:C2:03:23:57:99:FA:25:97:C2:F7:26:3E:29:1B",
+    "A1:66:1A:9D:B5:39:74:DF:E9:87:66:38:0A:55:30:09:12:14:BC:5B:B2:D7:72:10:E3:58:CE:A2:E3:D4:1F:49",
+    "CD:B7:07:48:E1:C1:8D:C6:DC:A8:D2:D5:33:9E:F2:4B:04:E0:86:44:DB:D8:5A:FB:AB:AB:EB:0D:0A:FF:9C:DE",
     // The upload key (~/Documents/splittel-play), for builds installed by hand.
     "D9:1E:EA:3D:0D:6F:E2:69:82:2E:57:CD:3A:6C:C5:00:96:F5:5A:C3:DA:D0:18:B9:D3:CC:E2:B3:C9:93:18:67",
   ],

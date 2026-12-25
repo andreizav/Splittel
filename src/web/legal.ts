@@ -29,7 +29,7 @@ const PRIVACY: Record<Language, Doc> = {
     sections: [
       [
         "Photo of the receipt",
-        `Only when you take or choose a photo, it goes over an encrypted connection to our server and from there to the Google Gemini API, which reads the text (${link(GEMINI, "Google's terms")}). If Gemini is not available, our server reads the photo itself. We do not save the photo. The lines that were read may stay in the memory of the server for up to 15 minutes, so that the same photo is not read twice.`,
+        `Only when you take or choose a photo, it goes over an encrypted connection to our server and from there to the Google Gemini API, which reads the text (${link(GEMINI, "Google's terms")}). Google does not use it to improve its products, but keeps requests for up to 55 days to detect abuse. If Gemini is not available, our server reads the photo itself. We do not save the photo. The lines that were read may stay in the memory of the server for up to 15 minutes, so that the same photo is not read twice.`,
         "Before you take the photo, cover a card number, a name or a phone if they are printed on the receipt.",
       ],
       [
@@ -67,7 +67,7 @@ const PRIVACY: Record<Language, Doc> = {
     sections: [
       [
         "תמונת הקבלה",
-        `רק כשאתם מצלמים או בוחרים תמונה, היא נשלחת בחיבור מוצפן לשרת שלנו וממנו ל-Gemini API של Google, שקורא את הטקסט (${link(GEMINI, "התנאים של Google")}). אם Gemini לא זמין, השרת שלנו קורא את התמונה בעצמו. איננו שומרים את התמונה. השורות שנקראו עשויות להישאר בזיכרון השרת עד 15 דקות, כדי לא לקרוא את אותה תמונה פעמיים.`,
+        `רק כשאתם מצלמים או בוחרים תמונה, היא נשלחת בחיבור מוצפן לשרת שלנו וממנו ל-Gemini API של Google, שקורא את הטקסט (${link(GEMINI, "התנאים של Google")}). Google לא משתמשת בה לשיפור המוצרים שלה, אבל שומרת בקשות עד 55 יום כדי לזהות שימוש לרעה. אם Gemini לא זמין, השרת שלנו קורא את התמונה בעצמו. איננו שומרים את התמונה. השורות שנקראו עשויות להישאר בזיכרון השרת עד 15 דקות, כדי לא לקרוא את אותה תמונה פעמיים.`,
         "לפני הצילום כסו מספר כרטיס, שם או טלפון אם הם מודפסים על הקבלה.",
       ],
       [
@@ -105,7 +105,7 @@ const PRIVACY: Record<Language, Doc> = {
     sections: [
       [
         "Фото чека",
-        `Только когда вы снимаете или выбираете фото, оно по защищённому соединению уходит на наш сервер, а оттуда в Google Gemini API, который читает текст (${link(GEMINI, "условия Google")}). Если Gemini недоступен, фото читает сам сервер. Мы не сохраняем фото. Прочитанные строки могут оставаться в памяти сервера до 15 минут, чтобы не читать одно и то же фото дважды.`,
+        `Только когда вы снимаете или выбираете фото, оно по защищённому соединению уходит на наш сервер, а оттуда в Google Gemini API, который читает текст (${link(GEMINI, "условия Google")}). Google не использует фото для улучшения своих продуктов, но хранит запросы до 55 дней, чтобы находить злоупотребления. Если Gemini недоступен, фото читает сам сервер. Мы не сохраняем фото. Прочитанные строки могут оставаться в памяти сервера до 15 минут, чтобы не читать одно и то же фото дважды.`,
         "Перед съёмкой закройте номер карты, имя или телефон, если они напечатаны на чеке.",
       ],
       [

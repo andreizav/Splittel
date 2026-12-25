@@ -22,7 +22,7 @@ The bundle is built by `scripts/build-android.sh`; the upload key is outside of 
 
 | Data | Collected | Shared | Required | Purpose | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Photos | Yes | No | Optional | App functionality | The receipt goes to Google Gemini (a service provider) and is not stored: "processed ephemerally" |
+| Photos | Yes | No | Optional | App functionality | The receipt goes to Google Gemini (a service provider, paid tier). We do not store it, but Google keeps requests for up to 55 days against abuse, so it is **not** "processed ephemerally" |
 | Name | Yes | No | Optional | App functionality | The name a person types for friends; kept with the bill |
 | Other user-generated content | Yes | No | Optional | App functionality | Dishes, prices and marks of a bill; erased 90 days after the last change |
 

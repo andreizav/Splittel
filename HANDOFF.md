@@ -17,5 +17,5 @@ Compact disk sync between **Antigravity IDE** and **Claude Code**. Keep under 40
 ## Known Risks
 - `railway.json` перестаёт действовать 2027-01-01. Публикации продолжат работать через `Dockerfile`, но проверку `/health` надо включить в настройках сервиса на сайте Railway (Settings → Deploy → Healthcheck Path = `/health`).
 - Библиотека `androidbrowserhelper` падает при запуске, если в манифесте нет `ManageDataLauncherActivity`.
-- После первой загрузки в Play добавить SHA-256 ключа подписи Google в `src/web/routes.ts`, иначе у тестировщиков видна адресная строка.
+- Google хранит запросы к Gemini до 55 дней (платный тариф): это сказано в политике и в форме Data safety, менять только вместе.
 - На Railway остались ненужные переменные `R2_*` и `UI_ACTION_SECRET`; в хранилище R2 могли остаться старые тестовые фото чеков.
