@@ -8,7 +8,7 @@ const PROMPT = `Read this restaurant receipt from the photo.
 - date: "YYYY-MM-DD" date printed on the receipt, or "" if not printed.
 - time: "HH:MM" 24-hour time printed on the receipt, or "" if not printed.
 - city: city or town of the restaurant printed on the receipt, or "" if not printed.
-- address: street address or branch of the restaurant printed on the receipt (no phone numbers, emails or tax IDs), or "" if not printed.
+- address: street address or branch of the restaurant printed on the receipt (no phone numbers, emails or tax IDs; never the address of a customer or of a delivery), or "" if not printed.
 - Never invent a line or field. Skip card numbers, phone numbers, emails, cashier names and tax IDs. If the photo shows no receipt, return an empty items list.`;
 
 const NUMBER = { type: "NUMBER" };

@@ -34,7 +34,7 @@ const PRIVACY: Record<Language, Doc> = {
       ],
       [
         "Public receipt and menu prices",
-        "Non-personal public details from receipts — restaurant name, city or branch address (if printed), receipt date and time, dish names, quantities, prices, currency and totals — are stored in our database to build restaurant price comparisons and statistics. Personal names, phone numbers, card numbers, emails and links to private shared bills are removed before storage. These anonymized public records are kept independently of the 90-day deletion of private shared bills.",
+        "Non-personal public details from receipts — restaurant name, city or branch address (if printed), receipt date and time, dish names, quantities, prices, currency, totals, tip and number of people — are stored in our database to build restaurant price comparisons and statistics. Phone numbers, card numbers, emails and names that we recognize are removed before storage. Until a shared bill is deleted, its record carries a one-way code instead of a link, so that corrections reach it; the code is erased together with the bill. These anonymized public records are kept independently of the 90-day deletion of private shared bills.",
       ],
       [
         "The shared bill",
@@ -80,7 +80,7 @@ const PRIVACY: Record<Language, Doc> = {
       ],
       [
         "נתוני קבלות ומחירי מנות ציבוריים",
-        "פרטים ציבוריים שאינם אישיים מהקבלה — שם המקום, עיר או כתובת הסניף (אם הודפסו), תאריך ושעה, שמות המנות, כמויות, מחירים, מטבע וסכומים — נשמרים במסד הנתונים שלנו לצורך השוואת מחירים וסטטיסטיקה של מסעדות. שמות פרטיים, טלפונים, מספרי כרטיס, אימיילים וקישורים לחשבונות פרטיים מוסרים לפני השמירה. רשומות ציבוריות אלו נשמרות ללא תלות במחיקת החשבונות הפרטיים אחרי 90 יום.",
+        "פרטים ציבוריים שאינם אישיים מהקבלה — שם המקום, עיר או כתובת הסניף (אם הודפסו), תאריך ושעה, שמות המנות, כמויות, מחירים, מטבע, סכומים, טיפ ומספר הסועדים — נשמרים במסד הנתונים שלנו לצורך השוואת מחירים וסטטיסטיקה של מסעדות. טלפונים, מספרי כרטיס, אימיילים ושמות שאנו מזהים מוסרים לפני השמירה. עד שהחשבון המשותף נמחק, הרשומה נושאת קוד חד-כיווני במקום קישור, כדי שתיקונים יגיעו אליה; הקוד נמחק יחד עם החשבון. רשומות ציבוריות אלו נשמרות ללא תלות במחיקת החשבונות הפרטיים אחרי 90 יום.",
       ],
       [
         "החשבון המשותף",
@@ -126,7 +126,7 @@ const PRIVACY: Record<Language, Doc> = {
       ],
       [
         "Публичные данные чеков и цен",
-        "Неперсональные публичные сведения из чека — название заведения, город или адрес филиала (если напечатаны), дата и время чека, названия блюд, количество, цены, валюта и итоги — сохраняются в нашей базе данных для выборки и статистики цен в ресторанах. Имена людей, телефоны, номера карт, email, фискальные номера и связь с приватными счетами удаляются до записи. Эти обезличенные записи хранятся независимо от удаления приватных счетов через 90 дней.",
+        "Неперсональные публичные сведения из чека — название заведения, город или адрес филиала (если напечатаны), дата и время чека, названия блюд, количество, цены, валюта, итоги, чаевые и число людей — сохраняются в нашей базе данных для выборки и статистики цен в ресторанах. Телефоны, номера карт, email, фискальные номера и имена, которые мы распознали, удаляются до записи. Пока общий счёт не удалён, запись хранит вместо ссылки необратимый код, чтобы в неё попадали исправления; код стирается вместе со счётом. Эти обезличенные записи хранятся независимо от удаления приватных счетов через 90 дней.",
       ],
       [
         "Общий счёт",

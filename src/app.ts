@@ -281,11 +281,15 @@ export async function createSplittelRuntime(
   });
   await store.initialize();
 
-  const book = new BillBook(store.getPgPool(), redisSync);
-  await book.initialize();
-
   const priceCatalog = new PriceCatalog(store.getPgPool());
   await priceCatalog.initialize();
+
+  const book = new BillBook(store.getPgPool(), redisSync, (id) =>
+    priceCatalog.detachBill(id).catch((error: unknown) => {
+      console.warn("[@Splittel] Public price catalog detach failed:", (error as Error).message);
+    })
+  );
+  await book.initialize();
 
   const oauthProvider = new SplittelOAuthProvider({
     issuerUrl: appConfig.OAUTH_ISSUER_URL,

@@ -38,7 +38,9 @@ export class BillBook {
 
   constructor(
     private readonly pool: pg.Pool | undefined,
-    private readonly sync: RedisBillSync
+    private readonly sync: RedisBillSync,
+    /** Called for every bill that was erased because of its age. */
+    private readonly onExpired: (id: string) => Promise<void> = async () => undefined
   ) {}
 
   async initialize(): Promise<void> {
@@ -170,10 +172,11 @@ export class BillBook {
     const now = Date.now();
     if (!this.pool || now - this.lastPurge < 24 * 3600 * 1000) return;
     this.lastPurge = now;
-    await this.pool.query(
-      `DELETE FROM app_bills WHERE updated_at < NOW() - make_interval(days => $1)`,
+    const erased = await this.pool.query<{ id: string }>(
+      `DELETE FROM app_bills WHERE updated_at < NOW() - make_interval(days => $1) RETURNING id`,
       [KEEP_DAYS]
     );
+    for (const { id } of erased.rows) await this.onExpired(id);
   }
 }
 
