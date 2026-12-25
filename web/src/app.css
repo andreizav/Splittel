@@ -695,6 +695,50 @@ button.card.row {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.guest-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-block-end: 0.875rem;
+}
+.guest-me {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-weight: 600;
+}
+.guest-me bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-btn {
+  flex: none;
+  min-height: 3rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.9375rem;
+}
+.dock-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--soft);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-align: end;
+}
+.dock-status.good {
+  color: var(--accent);
+}
+.dock-status.warn {
+  color: var(--warn-ink);
+}
 
 /* ---------- fields ---------- */
 .field {

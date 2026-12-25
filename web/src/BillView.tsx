@@ -13,8 +13,11 @@ import {
   type PersonShare,
   type Split,
 } from "../../src/core/bill.js";
+import { LANGUAGES } from "../../src/web/language.js";
 import { api, ApiError } from "./api.js";
+import { billCapabilities } from "./billRole.js";
 import { billUrl, boot } from "./boot.js";
+import { Logo } from "./Home.js";
 import { useLiveBill } from "./live.js";
 import { formatMoney } from "./money.js";
 import { phone } from "./phone.js";
@@ -22,10 +25,12 @@ import { Review } from "./Review.js";
 import { copyText, invitation, summary, whatsappHref } from "./share.js";
 import { Avatar, Icon, MenuItem, Sheet, Stepper, useApp, WhatsAppIcon } from "./ui.js";
 
+const LANGUAGE_NAMES = { en: "English", he: "עברית", ru: "Русский" } as const;
+
 type Open = "who" | "menu" | "qr" | "friend" | "rename" | "delete" | { person: string };
 
 export function BillScreen({ id }: { id: string }) {
-  const { t, lang, say, go } = useApp();
+  const { t, lang, setLang, say, go } = useApp();
   const [known] = useState(() => phone.bill(id));
   const [me, setMe] = useState(known?.me);
   const [who, setWho] = useState(known?.me);
@@ -62,8 +67,11 @@ export function BillScreen({ id }: { id: string }) {
   const split = computeSplit(bill);
   const money = (n: number) => formatMoney(n, bill.currency, lang);
   const close = () => setOpen(undefined);
-  const current = bill.people.find((p) => who && sameName(p, who));
+  const role = billCapabilities({ hasKey: Boolean(key), inChat: boot.inChat });
+  const activeWho = role.canMarkForOthers ? who : me;
+  const current = bill.people.find((p) => activeWho && sameName(p, activeWho));
   const mine = split.people.find((p) => me && sameName(p.name, me));
+  const showBack = role.isAuthor || phone.bills().length > 1;
 
   /** Joins when the name is new; from now on this phone marks for that person. */
   const iAm = (raw: string) => {
@@ -86,7 +94,7 @@ export function BillScreen({ id }: { id: string }) {
     <div class="page bill">
       <header class="bar">
         <button type="button" class="round" aria-label={t.toStart} onClick={() => go({ name: "home" })}>
-          <Icon name="back" />
+          {showBack ? <Icon name="back" /> : <Logo />}
         </button>
         <h1>
           <bdi>{bill.title || t.dishes}</bdi>
@@ -104,30 +112,55 @@ export function BillScreen({ id }: { id: string }) {
 
       <main class="columns">
         <div>
-          {key && share}
+          {role.canShare && share}
           <section>
-            <h2>{current ? t.markFor : t.whoAreYou}</h2>
-            <div class="people" role="group" aria-label={t.markFor}>
-              {bill.people.map((name, i) => (
-                <button
-                  type="button"
-                  key={name}
-                  aria-pressed={name === current}
-                  onClick={() => {
-                    setWho(name);
-                    if (!me && !boot.inChat) setMe(name);
-                  }}
-                >
-                  <Avatar name={name} index={i} small />
-                  <bdi>{name}</bdi>
-                  {me && sameName(name, me) && <small>{t.you}</small>}
-                </button>
-              ))}
-              <button type="button" onClick={() => setOpen("friend")}>
-                <Icon name="plus" size={20} />
-                {t.addFriend}
-              </button>
-            </div>
+            {role.canMarkForOthers ? (
+              <>
+                <h2>{current ? t.markFor : t.whoAreYou}</h2>
+                <div class="people" role="group" aria-label={t.markFor}>
+                  {bill.people.map((name, i) => (
+                    <button
+                      type="button"
+                      key={name}
+                      aria-pressed={name === current}
+                      onClick={() => {
+                        setWho(name);
+                        if (!me && !boot.inChat) setMe(name);
+                      }}
+                    >
+                      <Avatar name={name} index={i} small />
+                      <bdi>{name}</bdi>
+                      {me && sameName(name, me) && <small>{t.you}</small>}
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => setOpen("friend")}>
+                    <Icon name="plus" size={20} />
+                    {t.addFriend}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2>{current ? t.markingAs : t.whoAreYou}</h2>
+                <div class="guest-bar">
+                  {current ? (
+                    <>
+                      <span class="guest-me">
+                        <Avatar name={current} index={bill.people.indexOf(current)} small />
+                        <bdi>{current}</bdi>
+                      </span>
+                      <button type="button" class="link-btn" onClick={() => setOpen("who")}>
+                        {t.switchPerson}
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" class="button primary" onClick={() => setOpen("who")}>
+                      {t.whoAreYou}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
 
             <div class="receipt">
               <p class="hint">{t.tapDishes}</p>
@@ -141,8 +174,7 @@ export function BillScreen({ id }: { id: string }) {
         </div>
 
         <div>
-          <Result bill={bill} split={split} me={me} author={Boolean(key)} onPerson={(person) => setOpen({ person })} change={change} />
-          {!key && share}
+          <Result bill={bill} split={split} me={me} author={role.canEditBill} onPerson={(person) => setOpen({ person })} change={change} />
         </div>
       </main>
 
@@ -152,14 +184,31 @@ export function BillScreen({ id }: { id: string }) {
           <strong>{money(mine?.total ?? 0)}</strong>
           {bill.tipPercent > 0 && <small>{t.withTip(bill.tipPercent)}</small>}
         </div>
-        <LinkButton class="button" href={whatsappHref(summary(bill, t, lang))}>
-          <WhatsAppIcon />
-          {t.sendSummary}
-        </LinkButton>
+        {role.canShare ? (
+          <LinkButton class="button" href={whatsappHref(summary(bill, t, lang))}>
+            <WhatsAppIcon />
+            {t.sendSummary}
+          </LinkButton>
+        ) : !me ? (
+          <button type="button" class="button primary" onClick={() => setOpen("who")}>
+            {t.whoAreYou}
+          </button>
+        ) : !online ? (
+          <span class="dock-status warn" role="status">
+            {t.notSaved}
+          </span>
+        ) : mine && mine.lines.length > 0 ? (
+          <span class="dock-status good" role="status">
+            <Icon name="check" size={18} />
+            {t.marksSaved}
+          </span>
+        ) : (
+          <span class="dock-status">{t.tapDishes}</span>
+        )}
       </footer>
 
       {open === "who" && <WhoSheet bill={bill} onPick={iAm} onClose={close} />}
-      {open === "friend" && (
+      {role.canMarkForOthers && open === "friend" && (
         <NameSheet
           title={t.addFriend}
           label={t.addFriendHint}
@@ -190,7 +239,7 @@ export function BillScreen({ id }: { id: string }) {
           onClose={close}
         />
       )}
-      {open === "qr" && (
+      {role.canShare && open === "qr" && (
         <Sheet title={t.qrHint} onClose={close}>
           <img class="qr" src={api.qrUrl(id)} alt={billUrl(id)} width="280" height="280" />
         </Sheet>
@@ -200,7 +249,7 @@ export function BillScreen({ id }: { id: string }) {
           bill={bill}
           split={split}
           person={split.people.find((p) => p.name === open.person)}
-          removable={Boolean(key) && !(me && sameName(open.person, me))}
+          removable={role.canEditBill && !(me && sameName(open.person, me))}
           onRemove={() => {
             change({ type: "leave", name: open.person });
             if (who === open.person) setWho(me);
@@ -211,7 +260,14 @@ export function BillScreen({ id }: { id: string }) {
       )}
       {open === "menu" && (
         <Sheet title={t.menu} onClose={close}>
-          {key && (
+          <div class="segments" role="group" aria-label={t.language}>
+            {LANGUAGES.map((l) => (
+              <button type="button" key={l} lang={l} aria-pressed={l === lang} onClick={() => setLang(l)}>
+                {LANGUAGE_NAMES[l]}
+              </button>
+            ))}
+          </div>
+          {role.canEditBill && (
             <MenuItem icon="edit" onClick={() => (close(), setEditing(true))}>
               {t.editBill}
             </MenuItem>
@@ -221,7 +277,12 @@ export function BillScreen({ id }: { id: string }) {
               {t.rename}
             </MenuItem>
           )}
-          {"share" in navigator && (
+          {!role.canMarkForOthers && (
+            <MenuItem icon="person" onClick={() => setOpen("who")}>
+              {t.switchPerson}
+            </MenuItem>
+          )}
+          {role.canShare && "share" in navigator && (
             <MenuItem
               icon="share"
               onClick={() => {
@@ -233,16 +294,29 @@ export function BillScreen({ id }: { id: string }) {
               {t.otherApp}
             </MenuItem>
           )}
-          <MenuItem
-            icon="receipt"
-            onClick={() => {
-              phone.forget(id);
-              go({ name: "home" });
-            }}
-          >
-            {t.forget}
-          </MenuItem>
-          {key && (
+          {!role.isAuthor && (
+            <MenuItem
+              icon="receipt"
+              onClick={() => {
+                close();
+                go({ name: "home" });
+              }}
+            >
+              {t.toStart}
+            </MenuItem>
+          )}
+          {phone.bill(id) && (
+            <MenuItem
+              icon="receipt"
+              onClick={() => {
+                phone.forget(id);
+                go({ name: "home" });
+              }}
+            >
+              {t.forget}
+            </MenuItem>
+          )}
+          {role.canEditBill && (
             <MenuItem icon="trash" danger onClick={() => setOpen("delete")}>
               {t.deleteBill}
             </MenuItem>
