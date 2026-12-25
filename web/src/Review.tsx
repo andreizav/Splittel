@@ -21,6 +21,8 @@ export interface Draft {
   extra: number;
   /** Total printed on the receipt, 0 when unknown. */
   paper: number;
+  /** Read without the model, so the lines need a careful look. */
+  rough?: boolean;
   seats: number;
   tipPercent: number;
 }
@@ -186,6 +188,12 @@ export function Review(props: { bill?: Bill; onSave?: (edit: BillEdit) => void; 
                 {t.addExtra}
               </button>
             )
+          )}
+          {draft.rough && (
+            <p class="warning" role="status">
+              <Icon name="warn" size={20} />
+              <span>{t.rough}</span>
+            </p>
           )}
           {mismatch && (
             <p class="warning" role="status">

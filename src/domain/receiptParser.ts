@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,14 +13,7 @@ export interface CurrencyDetectionResult {
 export type ReceiptOcrEngine =
   | "tesseract"
   | "client-tesseract"
-  | "gemini-2.0-flash"
-  | "gemini-2.0-flash-lite"
-  | "gemini-flash-lite-latest"
-  | "gemini-3.5-flash-lite"
-  | "gemini-2.5-flash-image"
-  | "gemini-3.8-flash"
-  | "gemini-flash-latest"
-  | "gemini-vision"
+  | "home-model"
   | "fallback-manual"
   | (string & {});
 
@@ -959,11 +951,23 @@ function getOrCreatePooledWorker(langs: string): PooledWorkerEntry {
   return entry;
 }
 
+/** A line of recognized text. `sure` is the confidence of its weakest word with letters, 0 to 100. */
+export interface RecognizedLine {
+  text: string;
+  sure: number;
+}
+
+/** Lines of a Hebrew receipt. This mode keeps every name in one line with its numbers. */
+export async function recognizeHebrewLines(photo: Buffer): Promise<RecognizedLine[]> {
+  const { lines } = await runPooledRecognition(await preprocessReceiptImageForOcr(photo), "heb+eng", "6");
+  return lines;
+}
+
 async function runPooledRecognition(
   imageBuffer: Buffer,
   langs: string,
   pageSegMode: "4" | "6" | "3" = "4"
-): Promise<{ text: string; confidence: number }> {
+): Promise<{ text: string; confidence: number; lines: RecognizedLine[] }> {
   const entry = getOrCreatePooledWorker(langs);
 
   const task = entry.queue.then(async () => {
@@ -979,11 +983,18 @@ async function runPooledRecognition(
       preserve_interword_spaces: "0",
       user_defined_dpi: "300",
     });
-    const ret = await worker.recognize(imageBuffer, { rotateAuto: true });
+    const ret = await worker.recognize(imageBuffer, { rotateAuto: true }, { text: true, blocks: true });
     touchWorkerIdleTimer(langs, entry);
     return {
       text: ret.data.text || "",
       confidence: typeof ret.data.confidence === "number" ? ret.data.confidence : 0,
+      lines: (ret.data.blocks ?? [])
+        .flatMap((block) => block.paragraphs.flatMap((paragraph) => paragraph.lines))
+        .map(({ words }) => ({
+          text: words.map((word) => word.text.replace(/\p{Cf}/gu, "")).join(" ").trim(),
+          sure: Math.min(100, ...words.filter((w) => /\p{L}/u.test(w.text)).map((w) => w.confidence)),
+        }))
+        .filter((line) => line.text),
     };
   });
 
@@ -1140,151 +1151,6 @@ async function refineHebrewDishNamesIfNoisy(
   }
 }
 
-export const GEMINI_RECEIPT_VISION_PROMPT = [
-  "Read this restaurant or shop receipt and return JSON only:",
-  '{"title":"venue name","currency":"ISO 4217 code","items":[{"name":"string","quantity":number,"price":number,"line_total":number}],"tax":number,"service":number,"discount":number,"total":number}',
-  "price is for ONE unit, line_total is the printed amount of the whole line.",
-  "Copy names exactly in the language of the receipt (Hebrew, Russian, English, any other), do not translate.",
-  "items: only ordered dishes and goods; no totals, taxes, payments, change, card or phone numbers.",
-  "tax: only a tax ADDED on top of the item prices, 0 when prices already include it (Israeli and European VAT).",
-  "service: a service charge or tip already added on the receipt, else 0. discount: a positive number, else 0.",
-  "total: the final amount to pay.",
-].join("\n");
-
-export interface GeminiVisionFallbackOptions {
-  imageBuffer?: Buffer;
-  mimeType?: string;
-  currencyHint?: string;
-  apiKey?: string;
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-}
-
-function detectImageMimeType(buf: Buffer, fallback = "image/jpeg"): string {
-  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
-    return "image/jpeg";
-  }
-  if (
-    buf.length >= 8 &&
-    buf[0] === 0x89 &&
-    buf[1] === 0x50 &&
-    buf[2] === 0x4e &&
-    buf[3] === 0x47
-  ) {
-    return "image/png";
-  }
-  if (
-    buf.length >= 12 &&
-    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
-    buf.subarray(8, 12).toString("ascii") === "WEBP"
-  ) {
-    return "image/webp";
-  }
-  if (buf.length >= 4 && buf.subarray(0, 3).toString("ascii") === "GIF") {
-    return "image/gif";
-  }
-  return fallback;
-}
-
-/**
- * Fewer pixels cost fewer tokens, but the width decides whether the text can be read: a long
- * receipt keeps its width and may stay tall.
- */
-async function optimizeImageForVisionTokens(
-  imageBuffer: Buffer
-): Promise<{ buffer: Buffer; mimeType: string }> {
-  try {
-    const { default: sharp } = await import("sharp");
-    const { width = 0, height = 0 } = await sharp(imageBuffer, { failOn: "none" }).metadata();
-    const scale = Math.min(1, 1024 / Math.min(width, height), 3072 / Math.max(width, height));
-
-    if (scale < 1 || imageBuffer.length > 400_000) {
-      const resized = await sharp(imageBuffer, { failOn: "none" })
-        .rotate()
-        .resize({
-          width: Math.round(Math.max(width, height) * scale),
-          height: Math.round(Math.max(width, height) * scale),
-          fit: "inside",
-          withoutEnlargement: true,
-        })
-        .jpeg({ quality: 80, progressive: true })
-        .toBuffer();
-      return { buffer: resized, mimeType: "image/jpeg" };
-    }
-  } catch {
-    // Graceful fallback to original buffer
-  }
-  return {
-    buffer: imageBuffer,
-    mimeType: detectImageMimeType(imageBuffer, "image/jpeg"),
-  };
-}
-
-interface VisionCacheEntry {
-  result: ParsedReceiptData;
-  expiresAt: number;
-}
-const visionDeduplicationCache = new Map<string, VisionCacheEntry>();
-
-/** Saves a request to a retired model before every scan. */
-let lastWorkingModel: string | undefined;
-
-function positive(
-  field: "serviceCharge" | "discount" | "total",
-  value: unknown
-): Partial<ParsedReceiptData> {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? { [field]: Number(n.toFixed(2)) } : {};
-}
-
-function pruneVisionCache(): void {
-  const now = Date.now();
-  for (const [key, entry] of visionDeduplicationCache.entries()) {
-    if (entry.expiresAt <= now) {
-      visionDeduplicationCache.delete(key);
-    }
-  }
-}
-
-/**
- * Evaluates whether to escalate receipt extraction to Gemini 2.0 Flash Multimodal Vision:
- * - Client-side or server-side OCR confidence < 70%, OR
- * - Hebrew characters (`[\u0590-\u05FF]`) are present while item/price extraction failed, OR
- * - Local OCR extracted zero items or failed altogether.
- */
-export function shouldTriggerGeminiVisionFallback(params: {
-  ocrConfidence?: number;
-  rawText?: string;
-  itemsCount: number;
-  ocrFailed?: boolean;
-  clientOcrConfidence?: number;
-  clientOcrText?: string;
-}): boolean {
-  if (params.ocrFailed) return true;
-
-  const combinedText = `${params.rawText || ""}\n${params.clientOcrText || ""}`;
-  if (/[\u0590-\u05FF]/u.test(combinedText) && params.itemsCount === 0) {
-    return true;
-  }
-
-  if (params.itemsCount === 0) {
-    return true;
-  }
-
-  if (typeof params.ocrConfidence === "number" && params.ocrConfidence < 70) {
-    return true;
-  }
-
-  if (
-    typeof params.clientOcrConfidence === "number" &&
-    params.clientOcrConfidence < 70
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
 function createManualFallbackReceipt(
   fallbackCurrency: string,
   partial?: Partial<ParsedReceiptData>
@@ -1306,288 +1172,9 @@ function createManualFallbackReceipt(
   };
 }
 
-/** Reads a receipt with Gemini. Returns `null` without a key or when the request fails. */
-export async function recognizeReceiptWithGeminiVision(
-  options: GeminiVisionFallbackOptions
-): Promise<ParsedReceiptData | null> {
-  const apiKey = (options.apiKey ?? process.env.GEMINI_API_KEY ?? "").trim();
-  if (!apiKey) {
-    return null;
-  }
-
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchFn !== "function") {
-    return null;
-  }
-
-  const fallbackCurrency =
-    options.currencyHint && options.currencyHint.trim().length === 3
-      ? options.currencyHint.trim().toUpperCase()
-      : "RUB";
-
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    options.timeoutMs ?? 15_000
-  );
-  timeout.unref?.();
-
-  try {
-    const resolvedBuffer = options.imageBuffer;
-    const resolvedMimeType = options.mimeType;
-
-    if (!resolvedBuffer || resolvedBuffer.length === 0) {
-      return null;
-    }
-
-    // Token Optimization 1: Deduplication Cache Check (0 tokens on identical scans)
-    const cacheKey = `${createHash("sha256").update(resolvedBuffer).digest("hex")}:${fallbackCurrency}`;
-    pruneVisionCache();
-    const cached = visionDeduplicationCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return { ...cached.result };
-    }
-
-    // Token Optimization 2: Image Downscaling & Compression (~75% visual token reduction)
-    const optimized = await optimizeImageForVisionTokens(resolvedBuffer);
-    const mimeType =
-      optimized.buffer === resolvedBuffer && resolvedMimeType
-        ? resolvedMimeType
-        : optimized.mimeType;
-
-    const promptParts: Array<Record<string, unknown>> = [
-      { text: GEMINI_RECEIPT_VISION_PROMPT },
-      {
-        inlineData: {
-          mimeType,
-          data: optimized.buffer.toString("base64"),
-        },
-      },
-    ];
-
-    // Priority candidate models: honor GEMINI_MODEL env, then 2.0 / Flash-Lite economy tier, then robust fallbacks
-    const modelCandidates = [
-      process.env.GEMINI_MODEL,
-      lastWorkingModel,
-      "gemini-2.0-flash",
-      "gemini-2.0-flash-lite",
-      "gemini-flash-lite-latest",
-      "gemini-3.5-flash-lite",
-      "gemini-2.5-flash-image",
-      "gemini-flash-latest",
-      "gemini-3.8-flash",
-    ].filter((m, i, all): m is string => Boolean(m && m.trim()) && all.indexOf(m) === i);
-
-    interface GeminiGenerateResponse {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{ text?: string }>;
-        };
-      }>;
-    }
-
-    let payload: GeminiGenerateResponse | null = null;
-    let successfulModel = modelCandidates[0] || "gemini-flash-lite-latest";
-
-    for (const model of modelCandidates) {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
-      try {
-        const geminiRes = await fetchFn(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: "user",
-                parts: promptParts,
-              },
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: "application/json",
-              // A long receipt needs room; only the tokens really written are paid for.
-              maxOutputTokens: 8192,
-            },
-          }),
-          signal: controller.signal,
-        });
-
-        if (geminiRes.ok) {
-          payload = (await geminiRes.json()) as GeminiGenerateResponse;
-          successfulModel = model;
-          lastWorkingModel = model;
-          break;
-        }
-        // A retired or a busy model: the next one may answer. A bad request or key will not improve.
-        if (geminiRes.status !== 404) {
-          const errText = await geminiRes.text();
-          console.warn(`[@Splittel] Gemini Vision API HTTP ${geminiRes.status} on ${model}:`, errText.slice(0, 160));
-          if (geminiRes.status !== 429 && geminiRes.status < 500) break;
-        }
-      } catch (callErr) {
-        if ((callErr as Error)?.name === "AbortError") throw callErr;
-        // try next model candidate on transient error
-      }
-    }
-
-    if (!payload) {
-      return null;
-    }
-
-    const rawJsonText = (
-      payload.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text ?? "")
-        .join("") ?? ""
-    )
-      .trim()
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
-
-    if (!rawJsonText) {
-      return null;
-    }
-
-    const parsedJson = JSON.parse(rawJsonText) as {
-      title?: string;
-      restaurant_name?: string;
-      currency?: string;
-      tax?: number;
-      tax_amount?: number;
-      total?: number;
-      grand_total?: number;
-      service?: number;
-      discount?: number;
-      items?: Array<{
-        name?: string;
-        item_name?: string;
-        price?: number | string;
-        line_total?: number | string;
-        quantity?: number | string;
-      }>;
-    };
-
-    const rawItems = Array.isArray(parsedJson.items) ? parsedJson.items : [];
-    const items: RawReceiptItem[] = [];
-
-    for (const entry of rawItems) {
-      const cleanName = normalizeQuotesAndBidi(
-        String(entry.name ?? entry.item_name ?? "")
-      )
-        .replace(/\s+/g, " ")
-        .trim();
-      const toNumber = (v: number | string | undefined): number =>
-        Number(typeof v === "string" ? v.replace(",", ".") : v);
-      const rawQty = Math.max(
-        1,
-        Math.round(Number(entry.quantity ?? 1) || 1)
-      );
-      // The printed amount of the line is the most reliable number on a receipt.
-      const lineTotal = toNumber(entry.line_total);
-      const hasLineTotal = Number.isFinite(lineTotal) && lineTotal > 0;
-      const rawPrice = hasLineTotal ? lineTotal / rawQty : toNumber(entry.price);
-
-      if (!cleanName || !Number.isFinite(rawPrice) || rawPrice <= 0) {
-        continue;
-      }
-
-      items.push({
-        item_name: cleanName,
-        price: Number(rawPrice.toFixed(2)),
-        quantity: rawQty,
-        ...(hasLineTotal ? { line_total: Number(lineTotal.toFixed(2)) } : {}),
-      });
-    }
-
-    if (items.length === 0) {
-      return null;
-    }
-
-    // Resolve ISO 4217 currency accurately (handling "ILS", "NIS", "₪", "ש״ח", etc.)
-    const rawCurrencyToken = String(parsedJson.currency ?? "").trim();
-    let currencyDetails: CurrencyDetectionResult;
-    if (/^[A-Za-z]{3}$/.test(rawCurrencyToken)) {
-      const upper = rawCurrencyToken.toUpperCase();
-      const normalizedIso = upper === "NIS" ? "ILS" : upper;
-      currencyDetails = {
-        currency: normalizedIso,
-        tier: 2,
-        confidence: 0.96,
-        reason: `Gemini 2.0 Flash Vision currency extraction (${normalizedIso})`,
-      };
-    } else {
-      const syntheticContext = [
-        rawCurrencyToken,
-        parsedJson.title ?? parsedJson.restaurant_name ?? "",
-        ...items.map((i) => i.item_name),
-      ].join(" ");
-      currencyDetails = detectCurrencyDetails(syntheticContext, fallbackCurrency);
-    }
-
-    const detectedCurrency = currencyDetails.currency;
-    const rawTax = Number(parsedJson.tax ?? parsedJson.tax_amount ?? 0);
-    const rawTotal = Number(parsedJson.total ?? parsedJson.grand_total ?? 0);
-    const itemsSubtotal = items.reduce(
-      (sum, it) => sum + (it.line_total ?? it.price * (it.quantity ?? 1)),
-      0
-    );
-
-    let taxAmount = 0;
-    if (Number.isFinite(rawTax) && rawTax > 0) {
-      // Israeli menu prices already include 17%/18% VAT (מע"מ)
-      const vatAlreadyIncluded =
-        rawTotal > 0 &&
-        Math.abs(itemsSubtotal - rawTotal) <= Math.max(1.5, rawTotal * 0.02);
-      if (!vatAlreadyIncluded) {
-        taxAmount = Number(rawTax.toFixed(2));
-      }
-    }
-
-    const titleCandidate = normalizeQuotesAndBidi(
-      String(parsedJson.title ?? parsedJson.restaurant_name ?? "")
-    ).trim();
-
-    const synthesizedRawText = items
-      .map(
-        (it) =>
-          `${(it.quantity ?? 1) > 1 ? `${it.quantity} x ` : ""}${it.item_name} ${it.price.toFixed(2)}`
-      )
-      .join("\n");
-
-    const result: ParsedReceiptData = {
-      title: titleCandidate || undefined,
-      rawText: synthesizedRawText,
-      items,
-      taxAmount,
-      detectedCurrency,
-      currencyDetails,
-      ocrConfidence: 98,
-      ocrLanguage: successfulModel,
-      ocrEngine: successfulModel as ReceiptOcrEngine,
-      fallbackManualEntry: false,
-      ...positive("serviceCharge", parsedJson.service),
-      ...positive("discount", parsedJson.discount),
-      ...positive("total", rawTotal),
-    };
-
-    visionDeduplicationCache.set(cacheKey, {
-      result,
-      expiresAt: Date.now() + 15 * 60 * 1000,
-    });
-
-    return result;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 /**
- * Runs high-accuracy multilingual OCR (`heb+eng` and `rus+eng`) on a receipt image buffer
- * with automatic fallback to Gemini 2.0 Flash Multimodal Vision (`gemini-2.0-flash`) when
- * confidence < 70% or Hebrew/complex receipt price extraction fails, and graceful manual-entry
- * fallback if both engines cannot read a blurry image.
+ * Reads the letters of a receipt photo with Tesseract (`heb+eng` and `rus+eng`, the better one wins).
+ * `rawText` helps the model to spell names (see `src/reader`); without the model the parsed items are the result.
  */
 export async function recognizeReceiptImage(
   imageBuffer: Buffer,
@@ -1595,8 +1182,6 @@ export async function recognizeReceiptImage(
     timeoutMs?: number;
     languages?: string;
     currencyHint?: string;
-    geminiApiKey?: string;
-    fetchImpl?: typeof fetch;
   } = {}
 ): Promise<ParsedReceiptData> {
   const timeoutMs = options.timeoutMs ?? 25_000;
@@ -1610,30 +1195,6 @@ export async function recognizeReceiptImage(
     return createManualFallbackReceipt(fallbackCurrency);
   }
 
-  // 1. PRIMARY ENGINE: Google Gemini 2.0 Flash Multimodal Vision
-  // When GEMINI_API_KEY is configured, invoke Gemini 2.0 Flash Vision FIRST.
-  // Gemini 2.0 Flash is a 2026 state-of-the-art vision model that accurately distinguishes Russian (Cyrillic),
-  // Hebrew (RTL), and English receipts without script confusion or hallucinated characters.
-  const effectiveGeminiKey = (
-    options.geminiApiKey ??
-    process.env.GEMINI_API_KEY ??
-    ""
-  ).trim();
-
-  if (effectiveGeminiKey) {
-    const visionParsed = await recognizeReceiptWithGeminiVision({
-      imageBuffer,
-      currencyHint: fallbackCurrency,
-      apiKey: effectiveGeminiKey,
-      fetchImpl: options.fetchImpl,
-      timeoutMs: Math.min(timeoutMs, 15_000),
-    });
-    if (visionParsed && visionParsed.items.length > 0) {
-      return visionParsed;
-    }
-  }
-
-  // 2. OFFLINE / FALLBACK ENGINE: Local Tesseract v7 LSTM Workers
   const candidateLangs = options.languages
     ? [options.languages]
     : ["rus+eng", "heb+eng"];
@@ -1731,7 +1292,6 @@ export async function recognizeReceiptImage(
     };
   }
 
-  // Both Gemini Vision and Tesseract failed to read items -> return structured manual-entry fallback
   return createManualFallbackReceipt(
     fallbackCurrency,
     tesseractResult ?? undefined

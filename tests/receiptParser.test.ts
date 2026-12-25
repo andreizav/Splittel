@@ -1,13 +1,10 @@
 import sharp from "sharp";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  GEMINI_RECEIPT_VISION_PROMPT,
   detectCurrency,
   detectCurrencyDetails,
   parseReceiptText,
   recognizeReceiptImage,
-  recognizeReceiptWithGeminiVision,
-  shouldTriggerGeminiVisionFallback,
   shutdownOcrWorkers,
 } from "../src/domain/receiptParser.js";
 import {
@@ -258,154 +255,7 @@ describe("Multi-Tier Currency Cascade & Receipt Parser (receiptParser.ts)", () =
     expect(noPrices.title).toBeUndefined();
   });
 
-  it("triggers Gemini 2.0 Flash Vision fallback when confidence < 70% or Hebrew price extraction fails", async () => {
-    expect(
-      shouldTriggerGeminiVisionFallback({
-        ocrConfidence: 64,
-        rawText: "שקשוקה 58",
-        itemsCount: 1,
-      })
-    ).toBe(true);
-
-    expect(
-      shouldTriggerGeminiVisionFallback({
-        ocrConfidence: 88,
-        rawText: "מסעדת הצפון\nשקשוקה חריפה\nחומוס ביתי",
-        itemsCount: 0,
-      })
-    ).toBe(true);
-
-    expect(
-      shouldTriggerGeminiVisionFallback({
-        ocrConfidence: 85,
-        clientOcrConfidence: 52,
-        rawText: "שקשוקה 58",
-        itemsCount: 1,
-      })
-    ).toBe(true);
-
-    expect(
-      shouldTriggerGeminiVisionFallback({
-        ocrConfidence: 89,
-        rawText: "שקשוקה 58",
-        itemsCount: 1,
-      })
-    ).toBe(false);
-
-    // Gemini gets the photo and the prompt, and its answer becomes the bill
-    const calledUrls: string[] = [];
-    let capturedPrompt = "";
-    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
-
-    const mockFetch: typeof fetch = (async (input, init) => {
-      const url = typeof input === "string" ? input : input.toString();
-      calledUrls.push(url);
-
-      if (url.includes(":generateContent")) {
-        const parsedReq = JSON.parse(String(init?.body ?? "{}"));
-        capturedPrompt = parsedReq.contents?.[0]?.parts?.[0]?.text ?? "";
-        return new Response(
-          JSON.stringify({
-            candidates: [
-              {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        title: "קפה רוטשילד",
-                        currency: "₪",
-                        tax: 15.98,
-                        total: 110,
-                        items: [
-                          { name: "שקשוקה ירוקה", price: 62, quantity: 1 },
-                          { name: "לימונענע גרוס", price: 24, quantity: 2 },
-                        ],
-                      }),
-                    },
-                  ],
-                },
-              },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
-      }
-
-      return new Response("Not Found", { status: 404 });
-    }) as typeof fetch;
-
-    const visionParsed = await recognizeReceiptWithGeminiVision({
-      imageBuffer: fakeJpeg,
-      currencyHint: "RUB",
-      apiKey: "test-gemini-vision-key",
-      fetchImpl: mockFetch,
-    });
-
-    expect(calledUrls).toHaveLength(1);
-    expect(calledUrls[0]).toContain(":generateContent");
-    // The key must not get into logs together with the address.
-    expect(calledUrls[0]).not.toContain("test-gemini-vision-key");
-    expect(capturedPrompt).toBe(GEMINI_RECEIPT_VISION_PROMPT);
-    expect(visionParsed).not.toBeNull();
-    expect(visionParsed?.ocrEngine).toMatch(/gemini/);
-    expect(visionParsed?.detectedCurrency).toBe("ILS");
-    expect(visionParsed?.title).toBe("קפה רוטשילד");
-    // 62 + 24*2 = 110 === total -> Israeli VAT already included, so taxAmount === 0
-    expect(visionParsed?.taxAmount).toBe(0);
-    expect(visionParsed?.items).toEqual([
-      { item_name: "שקשוקה ירוקה", price: 62, quantity: 1 },
-      { item_name: "לימונענע גרוס", price: 24, quantity: 2 },
-    ]);
-
-    // Verify Russian receipt via Gemini 2.0 Flash Vision returns pure Russian items and RUB currency
-    const mockRussianFetch: typeof fetch = (async () => {
-      return new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  {
-                    text: JSON.stringify({
-                      title: "Ресторан Север",
-                      currency: "RUB",
-                      tax: 150,
-                      total: 2850,
-                      items: [
-                        { name: "Стейк Рибай", price: 2400, quantity: 1 },
-                        { name: "Морс клюквенный", price: 225, quantity: 2 },
-                      ],
-                    }),
-                  },
-                ],
-              },
-            },
-          ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } }
-      );
-    }) as typeof fetch;
-
-    const russianParsed = await recognizeReceiptImage(fakeJpeg, {
-      currencyHint: "ILS", // Even with ILS currency hint, Gemini Vision detects true Russian currency & dishes!
-      geminiApiKey: "test-gemini-key",
-      fetchImpl: mockRussianFetch,
-    });
-
-    expect(russianParsed.detectedCurrency).toBe("RUB");
-    expect(russianParsed.title).toBe("Ресторан Север");
-    expect(russianParsed.ocrEngine).toMatch(/gemini/);
-    expect(russianParsed.items).toEqual([
-      { item_name: "Стейк Рибай", price: 2400, quantity: 1 },
-      { item_name: "Морс клюквенный", price: 225, quantity: 2 },
-    ]);
-    // Absolutely no Hebrew characters in Russian receipt items!
-    expect(
-      russianParsed.items.some((i) => /[\u0590-\u05FF]/.test(i.item_name))
-    ).toBe(false);
-  });
-
-  it("returns graceful manual-entry fallback without throwing when both Tesseract and Gemini Vision fail on a blank/blurry image", async () => {
+  it("returns graceful manual-entry fallback without throwing on a blank image", async () => {
     const blankPng = await sharp({
       create: {
         width: 160,
@@ -417,15 +267,8 @@ describe("Multi-Tier Currency Cascade & Receipt Parser (receiptParser.ts)", () =
       .png()
       .toBuffer();
 
-    const failingFetch: typeof fetch = (async () =>
-      new Response(JSON.stringify({ error: { message: "Vision unavailable" } }), {
-        status: 503,
-      })) as typeof fetch;
-
     const fallback = await recognizeReceiptImage(blankPng, {
       currencyHint: "ILS",
-      geminiApiKey: "test-key",
-      fetchImpl: failingFetch,
     });
 
     expect(fallback.ocrFailed).toBe(true);

@@ -44,6 +44,7 @@ export interface Scanned {
   items: Array<{ name: string; qty: number; price: number }>;
   extra: number;
   total: number;
+  rough: boolean;
 }
 
 export const api = {

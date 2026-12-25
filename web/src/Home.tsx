@@ -223,6 +223,7 @@ function Scan(props: {
           items: found.items,
           extra: found.extra,
           paper: found.total,
+          rough: found.rough,
           // A receipt with a service charge already has its tip.
           tipPercent: found.extra > 0 ? 0 : emptyDraft().tipPercent,
         });

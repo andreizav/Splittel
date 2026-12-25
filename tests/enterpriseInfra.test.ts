@@ -217,11 +217,4 @@ describe("Enterprise Infrastructure: PostGIS, price comparison, Redis sync and s
     }
   });
 
-  it("tells whether receipts are read by Gemini", () => {
-    const without = loadConfig({ GEMINI_API_KEY: "", GOOGLE_API_KEY: "" });
-    expect(validateStartupEnv(without).geminiVisionConfigured).toBe(false);
-    expect(validateStartupEnv(without).warnings.join()).toContain("GEMINI_API_KEY not set");
-    const key = loadConfig({ GEMINI_API_KEY: "test-key" });
-    expect(validateStartupEnv(key).geminiVisionConfigured).toBe(true);
-  });
 });

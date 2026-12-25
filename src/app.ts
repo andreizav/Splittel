@@ -14,7 +14,7 @@ import { validateStartupEnv, type AppConfig } from "./config/env.js";
 import { LedgerStore } from "./store/ledgerStore.js";
 import { BillBook } from "./store/billBook.js";
 import { boardToBill } from "./domain/boardToBill.js";
-import { recognizeReceiptImage, shutdownOcrWorkers } from "./domain/receiptParser.js";
+import { shutdownOcrWorkers } from "./domain/receiptParser.js";
 import { foodPriceTracker } from "./domain/foodPriceTracker.js";
 import {
   SPLITTEL_SCOPES,
@@ -34,6 +34,9 @@ import {
 } from "./mcp/server.js";
 import { McpTransportManager } from "./mcp/transportManager.js";
 import { RedisBillSync } from "./storage/redisSync.js";
+import { ReaderDesk } from "./reader/desk.js";
+import { readReceipt } from "./reader/read.js";
+import { createReaderRouter } from "./reader/routes.js";
 import { createWebRouter, handleErrors } from "./web/routes.js";
 
 export interface SplittelRuntime {
@@ -59,7 +62,7 @@ export function resolveClientIp(req: Request): string {
   return req.ip ?? req.socket.remoteAddress ?? "127.0.0.1";
 }
 
-/** Reading a photo costs money, so every address has a small number of tries per minute. */
+/** Reading a photo keeps the model busy for a while, so every address has a small number of tries per minute. */
 export function createReceiptScanLimiter(maxScansPerMinute = 5) {
   return rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute window
@@ -688,6 +691,9 @@ export async function createSplittelRuntime(
 </html>`);
   });
 
+  const desk = new ReaderDesk();
+  app.use("/api/reader", createReaderRouter(desk, appConfig.READER_PUBLIC_KEY));
+
   // The site, the Android app, the shared bills, privacy policy and terms
   app.use(
     createWebRouter({
@@ -695,8 +701,7 @@ export async function createSplittelRuntime(
       publicUrl: cleanBaseUrl,
       clientIp: resolveClientIp,
       scanLimiter: runtimeReceiptScanLimiter,
-      readReceipt: (photo, currencyHint) =>
-        recognizeReceiptImage(photo, { currencyHint, geminiApiKey: appConfig.GEMINI_API_KEY }),
+      readReceipt: (photo, currency, signal) => readReceipt(photo, currency, desk, signal),
       chatBills: {
         find: async (id) => {
           const board = await store.getBill(id);
@@ -717,7 +722,7 @@ export async function createSplittelRuntime(
       storage_driver: store.getActiveDriver(),
       postgis_enabled: store.isPostGisEnabled(),
       redis_sync: redisSync.getStatus(),
-      gemini_vision: envReport.geminiVisionConfigured ? "configured" : "disabled",
+      receipt_model: desk.online ? "online" : "offline",
       rate_limit_rpm: appConfig.RATE_LIMIT_MAX_REQUESTS,
       receipt_scan_rate_limit_rpm: appConfig.RECEIPT_SCAN_RATE_LIMIT_MAX,
       jwt_isolated: envReport.jwtSecretIsolated,
@@ -730,6 +735,7 @@ export async function createSplittelRuntime(
   app.use(handleErrors);
 
   const shutdown = async (): Promise<void> => {
+    desk.close();
     await shutdownOcrWorkers();
     await transportManager.shutdown();
     await redisSync.close();

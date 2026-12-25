@@ -62,8 +62,11 @@ const EnvSchema = z.object({
     .default("redis://localhost:6379"),
   STORAGE_DRIVER: z.enum(["auto", "postgres", "memory"]).default("auto"),
 
-  // Reads receipts; without it the server falls back to local OCR
-  GEMINI_API_KEY: z.string().optional().default(""),
+  /** Public half of the key of `home/reader.mjs`, the program that reads receipts with a model at home. */
+  READER_PUBLIC_KEY: z
+    .string()
+    .regex(/^[A-Za-z0-9+/]{59}=$/)
+    .default("MCowBQYDK2VwAyEAyLclYBPe+HppJ7T1RluerUJIGj0qqr+3SdoDf+Uhbi4="),
 
   // Security & Rate Limiting
   /** Signs access tokens of linked accounts. Without it every start makes a new random one. */
@@ -85,7 +88,6 @@ export type AppConfig = z.infer<typeof EnvSchema>;
 const PUBLIC_SECRET = "splittel-prod-grade-hmac-sha256-signing-key-2026";
 
 export interface StartupEnvValidationReport {
-  geminiVisionConfigured: boolean;
   jwtSecretIsolated: boolean;
   warnings: string[];
 }
@@ -96,10 +98,6 @@ export function validateStartupEnv(
   env: NodeJS.ProcessEnv = process.env
 ): StartupEnvValidationReport {
   const warnings: string[] = [];
-  const geminiVisionConfigured = Boolean(appConfig.GEMINI_API_KEY.trim());
-  if (!geminiVisionConfigured) {
-    warnings.push("GEMINI_API_KEY not set: receipts are read by local OCR only, which is weaker.");
-  }
   const given = env.JWT_SECRET || env.OAUTH_JWT_SECRET;
   if (!given || given === PUBLIC_SECRET) {
     warnings.push(
@@ -107,7 +105,6 @@ export function validateStartupEnv(
     );
   }
   return {
-    geminiVisionConfigured,
     jwtSecretIsolated: appConfig.JWT_SECRET !== PUBLIC_SECRET,
     warnings,
   };
@@ -118,11 +115,6 @@ export function loadConfig(overrides: Partial<Record<string, string>> = {}): App
     ...process.env,
     ...overrides,
   };
-
-  // Support GOOGLE_API_KEY alias for GEMINI_API_KEY
-  if (!merged.GEMINI_API_KEY && merged.GOOGLE_API_KEY) {
-    merged.GEMINI_API_KEY = merged.GOOGLE_API_KEY;
-  }
 
   merged.JWT_SECRET ||= merged.OAUTH_JWT_SECRET;
   if (!merged.JWT_SECRET || merged.JWT_SECRET === PUBLIC_SECRET) {
