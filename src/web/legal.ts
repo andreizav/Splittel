@@ -12,6 +12,7 @@ const DATE: Record<Language, string> = {
 };
 const ISSUES = "https://github.com/andreizav/Splittel/issues";
 const link = (url: string, text: string) => `<a href="${url}">${text}</a>`;
+const GEMINI = "https://ai.google.dev/gemini-api/terms";
 const RAILWAY = "https://railway.com/legal/privacy";
 
 type Section = [heading: string, ...paragraphs: string[]];
@@ -28,7 +29,7 @@ const PRIVACY: Record<Language, Doc> = {
     sections: [
       [
         "Photo of the receipt",
-        `Only when you take or choose a photo, it goes over an encrypted connection to our server and from there to the developer's own computer, where an AI model that runs on it reads the text. The photo is not sent to Google or to any other AI service and is not used to train AI. If this model is not available, the server reads the photo itself. The photo is only in memory while it is being read. We do not save it.`,
+        `Only when you take or choose a photo, it goes over an encrypted connection to our server and from there to the Google Gemini API, which reads the text (${link(GEMINI, "Google's terms")}). Google does not use it to improve its products, but keeps requests for up to 55 days to detect abuse. If Gemini is not available, our server reads the photo itself. We do not save the photo.`,
         "Before you take the photo, cover a card number, a name or a phone if they are printed on the receipt.",
       ],
       [
@@ -51,7 +52,7 @@ const PRIVACY: Record<Language, Doc> = {
       ],
       [
         "Who receives data",
-        "Only the service that hosts Splittel: Railway. When you press the WhatsApp button, WhatsApp opens with the link in the text; what happens next is covered by its own policy.",
+        "Only the services that make Splittel work: Railway (hosting) and Google (reading the photo). When you press the WhatsApp button, WhatsApp opens with the link in the text; what happens next is covered by its own policy.",
       ],
       ["Children", "Splittel is meant for adults and is not directed at children."],
       [
@@ -66,7 +67,7 @@ const PRIVACY: Record<Language, Doc> = {
     sections: [
       [
         "תמונת הקבלה",
-        `רק כשאתם מצלמים או בוחרים תמונה, היא נשלחת בחיבור מוצפן לשרת שלנו וממנו למחשב של המפתח, ומודל בינה מלאכותית שפועל עליו קורא את הטקסט. התמונה לא נשלחת ל-Google או לשירות בינה מלאכותית אחר ולא משמשת לאימון בינה מלאכותית. אם המודל לא זמין, השרת קורא את התמונה בעצמו. התמונה נמצאת בזיכרון רק בזמן הקריאה, ואיננו שומרים אותה.`,
+        `רק כשאתם מצלמים או בוחרים תמונה, היא נשלחת בחיבור מוצפן לשרת שלנו וממנו ל-Gemini API של Google, שקורא את הטקסט (${link(GEMINI, "התנאים של Google")}). Google לא משתמשת בה לשיפור המוצרים שלה, אבל שומרת בקשות עד 55 יום כדי לזהות שימוש לרעה. אם Gemini לא זמין, השרת שלנו קורא את התמונה בעצמו. איננו שומרים את התמונה.`,
         "לפני הצילום כסו מספר כרטיס, שם או טלפון אם הם מודפסים על הקבלה.",
       ],
       [
@@ -89,7 +90,7 @@ const PRIVACY: Record<Language, Doc> = {
       ],
       [
         "מי מקבל מידע",
-        "רק השירות שמארח את Splittel: ‏Railway. בלחיצה על כפתור WhatsApp נפתח WhatsApp עם הקישור בתוך ההודעה; מה שקורה אחר כך כפוף למדיניות שלו.",
+        "רק השירותים שמפעילים את Splittel: ‏Railway (אחסון) ו-Google (קריאת התמונה). בלחיצה על כפתור WhatsApp נפתח WhatsApp עם הקישור בתוך ההודעה; מה שקורה אחר כך כפוף למדיניות שלו.",
       ],
       ["ילדים", "Splittel מיועדת למבוגרים ואינה פונה לילדים."],
       [
@@ -104,7 +105,7 @@ const PRIVACY: Record<Language, Doc> = {
     sections: [
       [
         "Фото чека",
-        `Только когда вы снимаете или выбираете фото, оно по защищённому соединению уходит на наш сервер, а оттуда на собственный компьютер разработчика, где текст читает работающая на нём нейросеть. Фото не передаётся ни Google, ни другим ИИ-сервисам и не используется для обучения нейросетей. Если она недоступна, фото читает сам сервер. Фото находится в памяти только во время чтения, мы его не сохраняем.`,
+        `Только когда вы снимаете или выбираете фото, оно по защищённому соединению уходит на наш сервер, а оттуда в Google Gemini API, который читает текст (${link(GEMINI, "условия Google")}). Google не использует фото для улучшения своих продуктов, но хранит запросы до 55 дней, чтобы находить злоупотребления. Если Gemini недоступен, фото читает сам сервер. Мы не сохраняем фото.`,
         "Перед съёмкой закройте номер карты, имя или телефон, если они напечатаны на чеке.",
       ],
       [
@@ -127,7 +128,7 @@ const PRIVACY: Record<Language, Doc> = {
       ],
       [
         "Кто получает данные",
-        "Только хостинг, на котором работает Splittel: Railway. По кнопке WhatsApp открывается WhatsApp со ссылкой в тексте; дальше действует его собственная политика.",
+        "Только сервисы, на которых работает Splittel: Railway (хостинг) и Google (чтение фото). По кнопке WhatsApp открывается WhatsApp со ссылкой в тексте; дальше действует его собственная политика.",
       ],
       ["Дети", "Splittel рассчитан на взрослых и не предназначен для детей."],
       [

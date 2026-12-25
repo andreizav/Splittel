@@ -33,6 +33,7 @@ describe("The site and the app: pages, shared bills, live changes", () => {
     const config = loadConfig({
       NODE_ENV: "test",
       STORAGE_DRIVER: "memory",
+      GEMINI_API_KEY: "",
       PUBLIC_BASE_URL: "https://splittel.test",
       OAUTH_ISSUER_URL: "https://splittel.test",
       OAUTH_AUDIENCE: "https://splittel.test/mcp",
@@ -119,7 +120,7 @@ describe("The site and the app: pages, shared bills, live changes", () => {
         expect(en.text).toContain('lang="en"');
       }
       const privacy = (await request(server).get("/privacy?lang=en")).text;
-      expect(privacy).toContain("not sent to Google or to any other AI service");
+      expect(privacy).toContain("Google Gemini");
       expect(privacy).toContain("90 days");
     });
 

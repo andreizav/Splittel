@@ -34,9 +34,9 @@ import {
 } from "./mcp/server.js";
 import { McpTransportManager } from "./mcp/transportManager.js";
 import { RedisBillSync } from "./storage/redisSync.js";
-import { ReaderDesk } from "./reader/desk.js";
+import { GeminiBudget } from "./reader/budget.js";
+import { GeminiReader } from "./reader/gemini.js";
 import { readReceipt } from "./reader/read.js";
-import { createReaderRouter } from "./reader/routes.js";
 import { createWebRouter, handleErrors } from "./web/routes.js";
 
 export interface SplittelRuntime {
@@ -62,7 +62,7 @@ export function resolveClientIp(req: Request): string {
   return req.ip ?? req.socket.remoteAddress ?? "127.0.0.1";
 }
 
-/** Reading a photo keeps the model busy for a while, so every address has a small number of tries per minute. */
+/** Reading a photo costs a request to Gemini, so every address has a small number of tries per minute. */
 export function createReceiptScanLimiter(maxScansPerMinute = 5) {
   return rateLimit({
     windowMs: 1 * 60 * 1000, // 1 minute window
@@ -691,8 +691,16 @@ export async function createSplittelRuntime(
 </html>`);
   });
 
-  const desk = new ReaderDesk();
-  app.use("/api/reader", createReaderRouter(desk, appConfig.READER_PUBLIC_KEY));
+  const budget = new GeminiBudget(
+    {
+      perDay: appConfig.GEMINI_MAX_PER_DAY,
+      perMonth: appConfig.GEMINI_MAX_PER_MONTH,
+      perAddress: appConfig.GEMINI_MAX_PER_ADDRESS,
+    },
+    store.getPgPool(),
+    appConfig.NODE_ENV !== "production"
+  );
+  const gemini = new GeminiReader(appConfig.GEMINI_API_KEY, (address) => budget.take(address));
 
   // The site, the Android app, the shared bills, privacy policy and terms
   app.use(
@@ -701,7 +709,7 @@ export async function createSplittelRuntime(
       publicUrl: cleanBaseUrl,
       clientIp: resolveClientIp,
       scanLimiter: runtimeReceiptScanLimiter,
-      readReceipt: (photo, currency, signal) => readReceipt(photo, currency, desk, signal),
+      readReceipt: (photo, currency, address, signal) => readReceipt(photo, currency, gemini, address, signal),
       chatBills: {
         find: async (id) => {
           const board = await store.getBill(id);
@@ -722,7 +730,7 @@ export async function createSplittelRuntime(
       storage_driver: store.getActiveDriver(),
       postgis_enabled: store.isPostGisEnabled(),
       redis_sync: redisSync.getStatus(),
-      receipt_model: desk.online ? "online" : "offline",
+      receipt_model: appConfig.GEMINI_API_KEY ? "gemini" : "off",
       rate_limit_rpm: appConfig.RATE_LIMIT_MAX_REQUESTS,
       receipt_scan_rate_limit_rpm: appConfig.RECEIPT_SCAN_RATE_LIMIT_MAX,
       jwt_isolated: envReport.jwtSecretIsolated,
@@ -735,7 +743,6 @@ export async function createSplittelRuntime(
   app.use(handleErrors);
 
   const shutdown = async (): Promise<void> => {
-    desk.close();
     await shutdownOcrWorkers();
     await transportManager.shutdown();
     await redisSync.close();

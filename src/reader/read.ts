@@ -1,35 +1,27 @@
-import {
-  recognizeLines,
-  recognizeReceiptImage,
-  type ParsedReceiptData,
-} from "../domain/receiptParser.js";
-import type { ReaderDesk } from "./desk.js";
+import { recognizeLines, recognizeReceiptImage, type ParsedReceiptData } from "../domain/receiptParser.js";
+import type { GeminiReader } from "./gemini.js";
 import { betterReceipt } from "./lines.js";
 import { preparePhoto } from "./photo.js";
-import { hebrewLines, modelRequest, receiptFromAnswer } from "./receipt.js";
-
-/** Usually 5 to 20 seconds, a long receipt takes about half a minute. */
-const PATIENCE_MS = 45_000;
+import { receiptFromAnswer, sureLetters } from "./receipt.js";
 
 /**
- * Reads a receipt with the model at home. When it is off, the text recognition on this server
- * alone has to do. The photo is only in memory, and only until the answer is there.
+ * Reads a receipt with Gemini. When it is off, busy or its limit is used up, the text recognition on
+ * this server alone has to do. The photo is only in memory, and only until the answer is there.
  */
 export async function readReceipt(
   photo: Buffer,
   currency: string,
-  desk: ReaderDesk,
+  gemini: GeminiReader,
+  address: string,
   signal?: AbortSignal
 ): Promise<ParsedReceiptData> {
   const paper = await preparePhoto(photo).catch(() => undefined);
   if (!paper) return { rawText: "", items: [], taxAmount: 0, ocrFailed: true };
+  const answer = await gemini.read(paper, address, signal);
+  const receipt = answer && receiptFromAnswer(answer, currency);
+  if (receipt) return receipt;
   const recognized = await recognizeLines(paper, "heb+eng").catch(() => []);
-  if (desk.online) {
-    const lines = hebrewLines(recognized);
-    const answer = await desk.ask(modelRequest(paper, lines), PATIENCE_MS, signal);
-    const receipt = answer && receiptFromAnswer(answer, lines, currency);
-    if (receipt) return receipt;
-  }
-  const other = hebrewLines(recognized).length > 0 ? [] : await recognizeLines(paper, "rus+eng").catch(() => []);
+  const isHebrew = sureLetters(recognized, /[א-ת]/gu) >= 8;
+  const other = isHebrew ? [] : await recognizeLines(paper, "rus+eng").catch(() => []);
   return betterReceipt([recognized, other], currency) ?? recognizeReceiptImage(paper, { currencyHint: currency });
 }

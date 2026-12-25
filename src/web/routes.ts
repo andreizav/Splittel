@@ -15,7 +15,7 @@ export interface WebDeps {
   publicUrl: string;
   clientIp: (req: Request) => string;
   scanLimiter: RateLimitRequestHandler;
-  readReceipt: (photo: Buffer, currency: string, signal: AbortSignal) => Promise<ParsedReceiptData>;
+  readReceipt: (photo: Buffer, currency: string, address: string, signal: AbortSignal) => Promise<ParsedReceiptData>;
   /** Bills from chats, also those made before the shared bill existed: old links must keep working. */
   chatBills: {
     find: (id: string) => Promise<Bill | undefined>;
@@ -227,7 +227,12 @@ export function createWebRouter(deps: WebDeps): Router {
       const hint = currencyCode.safeParse(req.query.currency);
       const cancelled = new AbortController();
       res.on("close", () => cancelled.abort());
-      const parsed = await deps.readReceipt(req.body, hint.success ? hint.data : "ILS", cancelled.signal);
+      const parsed = await deps.readReceipt(
+        req.body,
+        hint.success ? hint.data : "ILS",
+        deps.clientIp(req),
+        cancelled.signal
+      );
       if (parsed.items.length === 0) return void res.status(422).json({ error: "unreadable" });
       res.json(toDraft(parsed, hint.success ? hint.data : "ILS"));
     }
@@ -271,7 +276,7 @@ export function toDraft(parsed: ParsedReceiptData, fallbackCurrency: string) {
     extra: minor(parsed.taxAmount) + minor(parsed.serviceCharge) - minor(parsed.discount),
     /** 0 when the total could not be read. */
     total: minor(parsed.total),
-    /** The model was off and only the letters were recognized: mistakes are likely. */
-    rough: parsed.ocrEngine !== "home-model",
+    /** Gemini did not answer and only the letters were recognized: mistakes are likely. */
+    rough: parsed.ocrEngine !== "gemini",
   };
 }

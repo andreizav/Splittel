@@ -62,11 +62,12 @@ const EnvSchema = z.object({
     .default("redis://localhost:6379"),
   STORAGE_DRIVER: z.enum(["auto", "postgres", "memory"]).default("auto"),
 
-  /** Public half of the key of `home/reader.mjs`, the program that reads receipts with a model at home. */
-  READER_PUBLIC_KEY: z
-    .string()
-    .regex(/^[A-Za-z0-9+/]{59}=$/)
-    .default("MCowBQYDK2VwAyEAyLclYBPe+HppJ7T1RluerUJIGj0qqr+3SdoDf+Uhbi4="),
+  /** Reads receipts; without it the server reads them itself, which is weaker. */
+  GEMINI_API_KEY: z.string().trim().optional().default(""),
+  /** Hard limits of requests to Gemini. Above them the server reads receipts itself. */
+  GEMINI_MAX_PER_DAY: z.coerce.number().int().min(0).default(50),
+  GEMINI_MAX_PER_MONTH: z.coerce.number().int().min(0).default(500),
+  GEMINI_MAX_PER_ADDRESS: z.coerce.number().int().min(0).default(15),
 
   // Security & Rate Limiting
   /** Signs access tokens of linked accounts. Without it every start makes a new random one. */

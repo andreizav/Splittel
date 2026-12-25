@@ -13,7 +13,7 @@ export interface CurrencyDetectionResult {
 export type ReceiptOcrEngine =
   | "tesseract"
   | "client-tesseract"
-  | "home-model"
+  | "gemini"
   | "fallback-manual"
   | (string & {});
 
