@@ -17,8 +17,9 @@ Compact disk sync between **Antigravity IDE** and **Claude Code**. Keep under 40
 - Пересняты все 9 стартовых скриншотов `store/*/{phone,tablet-7,tablet-10}/1-start.png` с новым нижним футером.
 
 ## Known Risks
-- Ключ Gemini на платном Tier 1 без месячного лимита расходов в AI Studio — поставить его на странице Spend.
+- **Google AI Studio Spend:** месячный лимит расходов для проекта `Splittel` (`Tier 1`) установлен и проверен: **`₪10.00 / мес`** (текущий расход `₪0.06`).
+- **Google Play Data safety:** проверено 2026-12-25, всё совпадает 100% (`Name`, `Photos`, `Other user-generated content` — Collected, Optional, Ephemeral=No, App functionality; Shared=None; encrypted in transit=Yes; deletion URL=`/privacy`).
 - Google хранит запросы к Gemini до 55 дней (платный тариф). Изменение пути фото, рекламы или хранения данных сразу отражать в `src/web/legal.ts`, `store/*/full_description.txt` и Data safety в Play Console.
-- В Google Play Console вручную заменить 9 новых `1-start.png` (из-за ограничения путей у `chrome_devtools` MCP), проверить Data safety (публичные цены / без рекламы на старте) и затем отправлять Alpha на проверку.
+- В Google Play Console вручную заменить 9 новых `1-start.png` (из-за ограничения путей у `chrome_devtools` MCP; вкладка оставлена открытой на `store-listings/default/edit`), затем отправить Alpha на проверку в «Обзор публикации».
 - `railway.json` перестаёт действовать 2027-01-01: включить Healthcheck Path `/health` в настройках сервиса Railway.
 - На Railway остались старые переменные `R2_*` и `UI_ACTION_SECRET`.
