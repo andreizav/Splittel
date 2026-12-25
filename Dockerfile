@@ -23,9 +23,7 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8080 \
     HTTPS_ENABLED=false \
-    TRUST_PROXY=true \
-    DATABASE_URL=postgresql://postgres:postgrespassword@localhost:5432/splittel \
-    REDIS_URL=redis://localhost:6379
+    TRUST_PROXY=true
 
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/node_modules ./node_modules
