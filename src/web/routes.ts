@@ -6,12 +6,14 @@ import { toMinor, type Bill } from "../core/bill.js";
 import { billOpSchema, currencyCode, newBillSchema } from "../core/schema.js";
 import type { ParsedReceiptData } from "../domain/receiptParser.js";
 import type { BillBook } from "../store/billBook.js";
+import type { PriceCatalog } from "../store/priceCatalog.js";
 import { pickLanguage } from "./language.js";
 import { legalPage } from "./legal.js";
 import { ASSETS_DIR, pageScriptHash, renderPage } from "./page.js";
 
 export interface WebDeps {
   book: BillBook;
+  priceCatalog?: PriceCatalog;
   publicUrl: string;
   clientIp: (req: Request) => string;
   scanLimiter: RateLimitRequestHandler;
@@ -152,7 +154,11 @@ export function createWebRouter(deps: WebDeps): Router {
   api.post("/bills", limit(20), async (req, res) => {
     const input = newBillSchema.safeParse(req.body);
     if (!input.success) return void res.status(400).json({ error: "invalid" });
-    const { bill, key: authorKey } = await deps.book.create(input.data);
+    const { meta, ...billInput } = input.data;
+    const { bill, key: authorKey } = await deps.book.create(billInput);
+    await deps.priceCatalog?.recordBill(bill, meta).catch((error: unknown) => {
+      console.warn("[@Splittel] Public price catalog write failed:", (error as Error).message);
+    });
     res.status(201).json({ bill, key: authorKey, url: `${base}/b/${bill.id}` });
   });
 
@@ -167,12 +173,20 @@ export function createWebRouter(deps: WebDeps): Router {
     if (!op.success) return void res.status(400).json({ error: "invalid" });
     const result = await deps.book.apply(req.params.id, op.data, key(req));
     if (!result.ok) return void res.status(STATUS[result.reason]).json({ error: result.reason });
+    if (op.data.type === "edit") {
+      await deps.priceCatalog?.recordBill(result.bill).catch((error: unknown) => {
+        console.warn("[@Splittel] Public price catalog update failed:", (error as Error).message);
+      });
+    }
     res.json({ bill: result.bill });
   });
 
   api.delete("/bills/:id", async (req, res) => {
     const result = await deps.book.remove(req.params.id, key(req));
     if (!result.ok) return void res.status(STATUS[result.reason]).json({ error: result.reason });
+    await deps.priceCatalog?.detachBill(req.params.id).catch((error: unknown) => {
+      console.warn("[@Splittel] Public price catalog detach failed:", (error as Error).message);
+    });
     await deps.chatBills.forget(req.params.id);
     res.status(204).end();
   });
@@ -234,7 +248,27 @@ export function createWebRouter(deps: WebDeps): Router {
         cancelled.signal
       );
       if (parsed.items.length === 0) return void res.status(422).json({ error: "unreadable" });
-      res.json(toDraft(parsed, hint.success ? hint.data : "ILS"));
+      const fallbackCurrency = hint.success ? hint.data : "ILS";
+      const scanId = await deps.priceCatalog
+        ?.recordScan(parsed, fallbackCurrency)
+        .catch((error: unknown) => {
+          console.warn("[@Splittel] Public price catalog scan write failed:", (error as Error).message);
+          return undefined;
+        });
+      const draft = toDraft(parsed, fallbackCurrency);
+      const ocrEngine =
+        parsed.ocrEngine === "gemini" || parsed.ocrEngine === "tesseract"
+          ? parsed.ocrEngine
+          : undefined;
+      const meta = {
+        ...(scanId ? { scanId } : {}),
+        ...(parsed.receiptDate ? { receiptDate: parsed.receiptDate } : {}),
+        ...(parsed.receiptTime ? { receiptTime: parsed.receiptTime } : {}),
+        ...(parsed.venueCity ? { venueCity: parsed.venueCity } : {}),
+        ...(parsed.venueAddress ? { venueAddress: parsed.venueAddress } : {}),
+        ...(ocrEngine ? { ocrEngine } : {}),
+      };
+      res.json(Object.keys(meta).length > 0 ? { ...draft, meta } : draft);
     }
   );
 

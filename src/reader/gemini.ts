@@ -5,7 +5,11 @@ const PROMPT = `Read this restaurant receipt from the photo.
 - items: every ordered dish or drink once, in the order of the receipt. name exactly as printed, in its own language, not translated. qty is the printed quantity, otherwise 1. price is the amount of the whole line, not of one unit.
 - service: service charge or tip printed on the receipt; tax: only tax added on top of the prices (Israeli and European VAT is included: 0); discount: a positive number, only when the receipt prints a discount; total: the final sum to pay. Use 0 when something is not printed.
 - currency: ISO code. title: the name of the restaurant.
-- Never invent a line. Skip addresses, card and phone numbers. If the photo shows no receipt, return an empty items list.`;
+- date: "YYYY-MM-DD" date printed on the receipt, or "" if not printed.
+- time: "HH:MM" 24-hour time printed on the receipt, or "" if not printed.
+- city: city or town of the restaurant printed on the receipt, or "" if not printed.
+- address: street address or branch of the restaurant printed on the receipt (no phone numbers, emails or tax IDs), or "" if not printed.
+- Never invent a line or field. Skip card numbers, phone numbers, emails, cashier names and tax IDs. If the photo shows no receipt, return an empty items list.`;
 
 const NUMBER = { type: "NUMBER" };
 const TEXT = { type: "STRING" };
@@ -17,6 +21,10 @@ const object = (properties: Record<string, unknown>) => ({
 const SCHEMA = object({
   title: TEXT,
   currency: TEXT,
+  date: TEXT,
+  time: TEXT,
+  city: TEXT,
+  address: TEXT,
   items: { type: "ARRAY", items: object({ name: TEXT, qty: { type: "INTEGER" }, price: NUMBER }) },
   service: NUMBER,
   tax: NUMBER,

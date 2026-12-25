@@ -10,6 +10,7 @@ import { calculateGroupBalance } from "../domain/debtOptimizer.js";
 import { generatePaymentCards } from "../domain/paymentCardGenerator.js";
 import { foodPriceTracker } from "../domain/foodPriceTracker.js";
 import type { LedgerStore } from "../store/ledgerStore.js";
+import type { PriceCatalog } from "../store/priceCatalog.js";
 import { newBillId, type BillBook } from "../store/billBook.js";
 import { boardToBill } from "../domain/boardToBill.js";
 import { renderPage } from "../web/page.js";
@@ -33,6 +34,7 @@ Rules:
 export interface CreateSplittelMcpDeps {
   store: LedgerStore;
   book: BillBook;
+  priceCatalog?: PriceCatalog;
   publicBaseUrl: string;
 }
 
@@ -266,6 +268,9 @@ export function createSplittelMcpServer(deps: CreateSplittelMcpDeps): McpServer 
       });
 
       await deps.store.saveBill(bill);
+      await deps.priceCatalog?.recordMcpBill(bill).catch((error: unknown) => {
+        console.warn("[@Splittel] Public price catalog MCP write failed:", (error as Error).message);
+      });
       if (ownerSub) {
         await deps.store.attachBillToUserHistory(bill.bill_id, ownerSub);
       }

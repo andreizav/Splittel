@@ -27,11 +27,22 @@ const shared = {
   splitRest: z.boolean(),
 };
 
+export const receiptMetaSchema = z.strictObject({
+  scanId: z.string().uuid().optional(),
+  receiptDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  receiptTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+  venueCity: z.string().trim().max(80).optional(),
+  venueAddress: z.string().trim().max(140).optional(),
+  ocrEngine: z.enum(["gemini", "tesseract", "manual"]).optional(),
+});
+export type ReceiptMetaInput = z.infer<typeof receiptMetaSchema>;
+
 export const newBillSchema = z
   .strictObject({
     ...shared,
     author: z.string().trim().max(LIMITS.personName),
     lang: z.enum(["en", "he", "ru"]).optional(),
+    meta: receiptMetaSchema.optional(),
   })
   .refine((b) => b.items.reduce((a, i) => a + i.price, 0) + b.extra >= 0, "negative_total");
 export type NewBill = z.infer<typeof newBillSchema>;

@@ -1,7 +1,7 @@
 import type { TargetedEvent } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { LIMITS, type Bill, type BillEdit } from "../../src/core/bill.js";
-import { api, ApiError } from "./api.js";
+import { api, ApiError, type ReceiptMeta } from "./api.js";
 import { currencyName, CURRENCIES, formatMoney, fromInput, rescale, toInput } from "./money.js";
 import { phone } from "./phone.js";
 import { Icon, Sheet, Stepper, useApp } from "./ui.js";
@@ -23,6 +23,8 @@ export interface Draft {
   paper: number;
   /** Read without the model, so the lines need a careful look. */
   rough?: boolean;
+  /** Public receipt metadata captured during scan to keep the price catalog up to date. */
+  meta?: ReceiptMeta;
   seats: number;
   tipPercent: number;
 }
@@ -111,6 +113,7 @@ export function Review(props: { bill?: Bill; onSave?: (edit: BillEdit) => void; 
         splitRest: false,
         author,
         lang,
+        ...(draft.meta ? { meta: draft.meta } : {}),
       });
       phone.setName(author);
       phone.setCurrency(bill.currency);

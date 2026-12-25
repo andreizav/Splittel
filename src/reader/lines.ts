@@ -1,6 +1,6 @@
 import { LIMITS } from "../core/bill.js";
 import { detectCurrency, type ParsedReceiptData, type RecognizedLine } from "../domain/receiptParser.js";
-import { settle, sureLetters } from "./receipt.js";
+import { extractReceiptDateTime, settle, sureLetters } from "./receipt.js";
 
 /** Without the model: "name quantity amount" lines as Tesseract sees them. */
 
@@ -59,6 +59,7 @@ export function receiptFromLines(lines: RecognizedLine[], fallbackCurrency: stri
   const { added, taken } = settle(items.reduce((sum, i) => sum + i.line_total, 0), extras, total);
   const first = lines.find((l) => /\p{L}{2}/u.test(l.text) && l.sure >= 60)?.text ?? "";
   const rawText = lines.map((l) => l.text).join("\n");
+  const { receiptDate, receiptTime } = extractReceiptDateTime(rawText);
   return {
     ...(parseLine(first) ? {} : { title: first.slice(0, LIMITS.title) }),
     rawText,
@@ -67,6 +68,8 @@ export function receiptFromLines(lines: RecognizedLine[], fallbackCurrency: stri
     serviceCharge: added,
     discount: taken,
     ...(total > 0 ? { total } : {}),
+    ...(receiptDate ? { receiptDate } : {}),
+    ...(receiptTime ? { receiptTime } : {}),
     detectedCurrency: detectCurrency(rawText, fallbackCurrency),
     ocrEngine: "tesseract",
   };

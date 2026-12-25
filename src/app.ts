@@ -13,6 +13,7 @@ import {
 import { validateStartupEnv, type AppConfig } from "./config/env.js";
 import { LedgerStore } from "./store/ledgerStore.js";
 import { BillBook } from "./store/billBook.js";
+import { PriceCatalog } from "./store/priceCatalog.js";
 import { boardToBill } from "./domain/boardToBill.js";
 import { shutdownOcrWorkers } from "./domain/receiptParser.js";
 import { foodPriceTracker } from "./domain/foodPriceTracker.js";
@@ -43,6 +44,7 @@ export interface SplittelRuntime {
   app: Express;
   store: LedgerStore;
   book: BillBook;
+  priceCatalog: PriceCatalog;
   redisSync: RedisBillSync;
   oauthProvider: SplittelOAuthProvider;
   transportManager: McpTransportManager;
@@ -282,6 +284,9 @@ export async function createSplittelRuntime(
   const book = new BillBook(store.getPgPool(), redisSync);
   await book.initialize();
 
+  const priceCatalog = new PriceCatalog(store.getPgPool());
+  await priceCatalog.initialize();
+
   const oauthProvider = new SplittelOAuthProvider({
     issuerUrl: appConfig.OAUTH_ISSUER_URL,
     audience: appConfig.OAUTH_AUDIENCE,
@@ -395,6 +400,7 @@ export async function createSplittelRuntime(
   const transportManager = new McpTransportManager({
     store,
     book,
+    priceCatalog,
     publicBaseUrl: cleanBaseUrl,
   });
 
@@ -706,6 +712,7 @@ export async function createSplittelRuntime(
   app.use(
     createWebRouter({
       book,
+      priceCatalog,
       publicUrl: cleanBaseUrl,
       clientIp: resolveClientIp,
       scanLimiter: runtimeReceiptScanLimiter,
@@ -753,6 +760,7 @@ export async function createSplittelRuntime(
     app,
     store,
     book,
+    priceCatalog,
     redisSync,
     oauthProvider,
     transportManager,

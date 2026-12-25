@@ -37,6 +37,14 @@ export interface ParsedReceiptData {
   discount?: number;
   /** Final amount printed on the receipt. */
   total?: number;
+  /** Receipt date printed on the receipt, ISO YYYY-MM-DD. */
+  receiptDate?: string;
+  /** Receipt time printed on the receipt, 24-hour HH:MM. */
+  receiptTime?: string;
+  /** City or town printed on the receipt (public venue info). */
+  venueCity?: string;
+  /** Street address or branch printed on the receipt (public venue info). */
+  venueAddress?: string;
 }
 
 /**

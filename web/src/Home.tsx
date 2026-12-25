@@ -60,9 +60,6 @@ export function Home() {
         <div class="actions">
           <PhotoButtons onPhoto={setPhoto} />
         </div>
-        <p class="note">
-          {t.photoNote} <a href={pageUrl(`/privacy?lang=${lang}`)}>{t.privacy}</a>
-        </p>
 
         {draft && draft.items.length > 0 && (
           <section>
@@ -109,6 +106,10 @@ export function Home() {
           </section>
         )}
       </main>
+
+      <footer class="home-foot">
+        {t.photoNote} <a href={pageUrl(`/privacy?lang=${lang}`)}>{t.privacy}</a>
+      </footer>
 
       {menu && (
         <HomeMenu
@@ -224,6 +225,7 @@ function Scan(props: {
           extra: found.extra,
           paper: found.total,
           rough: found.rough,
+          meta: found.meta,
           // A receipt with a service charge already has its tip.
           tipPercent: found.extra > 0 ? 0 : emptyDraft().tipPercent,
         });

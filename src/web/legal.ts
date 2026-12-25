@@ -25,12 +25,16 @@ interface Doc {
 const PRIVACY: Record<Language, Doc> = {
   en: {
     title: "Privacy Policy",
-    lead: "Applies to the Android app Splittel (com.andreizav.splittel), to this website and to the Splittel tools in AI chats. In short: no account, no ads, no analytics, and we do not sell data.",
+    lead: "Applies to the Android app Splittel (com.andreizav.splittel), to this website and to the Splittel tools in AI chats. No account is required, this version has no ads (future versions may show ads), and we do not sell personal data.",
     sections: [
       [
         "Photo of the receipt",
-        `Only when you take or choose a photo, it goes over an encrypted connection to our server and from there to the Google Gemini API, which reads the text (${link(GEMINI, "Google's terms")}). Google does not use it to improve its products, but keeps requests for up to 55 days to detect abuse. If Gemini is not available, our server reads the photo itself. We do not save the photo.`,
+        `Only when you take or choose a photo, it goes over an encrypted connection to our server and is read by an AI model (currently the Google Gemini API; ${link(GEMINI, "Google's terms")}). Google does not use it to improve its products, but keeps requests for up to 55 days to detect abuse. If the AI model is not available, our server reads the photo itself. Our server does not store the photo file.`,
         "Before you take the photo, cover a card number, a name or a phone if they are printed on the receipt.",
+      ],
+      [
+        "Public receipt and menu prices",
+        "Non-personal public details from receipts — restaurant name, city or branch address (if printed), receipt date and time, dish names, quantities, prices, currency and totals — are stored in our database to build restaurant price comparisons and statistics. Personal names, phone numbers, card numbers, emails and links to private shared bills are removed before storage. These anonymized public records are kept independently of the 90-day deletion of private shared bills.",
       ],
       [
         "The shared bill",
@@ -47,12 +51,16 @@ const PRIVACY: Record<Language, Doc> = {
         `The server uses your IP address in memory to stop floods of requests. Our hosting provider, ${link(RAILWAY, "Railway")}, may keep ordinary access logs for a short time.`,
       ],
       [
+        "Advertising",
+        "The current version displays no ads and includes no advertising SDKs. Future versions may introduce advertising; before ads are enabled, this policy and the store declarations will be updated.",
+      ],
+      [
         "In AI chats",
-        "When you ask an assistant such as Gemini to split a bill with Splittel, we receive the dishes, prices and names it sends us and make the same kind of shared bill. Prices of dishes without names are used for the average price index. If you link an account there, we store a random identifier and the bills made with it.",
+        "When you ask an assistant such as Gemini to split a bill with Splittel, we receive the dishes, prices and names it sends us and make the same kind of shared bill. Public dish and restaurant prices without personal names are saved in the price database. If you link an account there, we store a random identifier and the bills made with it.",
       ],
       [
         "Who receives data",
-        "Only the services that make Splittel work: Railway (hosting) and Google (reading the photo). When you press the WhatsApp button, WhatsApp opens with the link in the text; what happens next is covered by its own policy.",
+        "Only the services that make Splittel work: Railway (hosting) and the AI provider (currently Google, for reading the photo). When you press the WhatsApp button, WhatsApp opens with the link in the text; what happens next is covered by its own policy.",
       ],
       ["Children", "Splittel is meant for adults and is not directed at children."],
       [
@@ -63,12 +71,16 @@ const PRIVACY: Record<Language, Doc> = {
   },
   he: {
     title: "מדיניות פרטיות",
-    lead: "חלה על אפליקציית Splittel לאנדרואיד (com.andreizav.splittel), על האתר הזה ועל הכלים של Splittel בצ'אטים של בינה מלאכותית. בקצרה: אין חשבון, אין פרסומות, אין מעקב, ואיננו מוכרים מידע.",
+    lead: "חלה על אפליקציית Splittel לאנדרואיד (com.andreizav.splittel), על האתר הזה ועל הכלים של Splittel בצ'אטים של בינה מלאכותית. אין צורך בחשבון, גרסה זו ללא פרסומות (בגרסאות עתידיות עשויות להופיע פרסומות), ואיננו מוכרים מידע אישי.",
     sections: [
       [
         "תמונת הקבלה",
-        `רק כשאתם מצלמים או בוחרים תמונה, היא נשלחת בחיבור מוצפן לשרת שלנו וממנו ל-Gemini API של Google, שקורא את הטקסט (${link(GEMINI, "התנאים של Google")}). Google לא משתמשת בה לשיפור המוצרים שלה, אבל שומרת בקשות עד 55 יום כדי לזהות שימוש לרעה. אם Gemini לא זמין, השרת שלנו קורא את התמונה בעצמו. איננו שומרים את התמונה.`,
+        `רק כשאתם מצלמים או בוחרים תמונה, היא נשלחת בחיבור מוצפן לשרת שלנו ומפוענחת על ידי מודל AI (כיום Google Gemini API; ${link(GEMINI, "התנאים של Google")}). Google לא משתמשת בה לשיפור המוצרים שלה, אבל שומרת בקשות עד 55 יום כדי לזהות שימוש לרעה. אם מודל ה-AI לא זמין, השרת שלנו קורא את התמונה בעצמו. השרת שלנו אינו שומר את קובץ התמונה.`,
         "לפני הצילום כסו מספר כרטיס, שם או טלפון אם הם מודפסים על הקבלה.",
+      ],
+      [
+        "נתוני קבלות ומחירי מנות ציבוריים",
+        "פרטים ציבוריים שאינם אישיים מהקבלה — שם המקום, עיר או כתובת הסניף (אם הודפסו), תאריך ושעה, שמות המנות, כמויות, מחירים, מטבע וסכומים — נשמרים במסד הנתונים שלנו לצורך השוואת מחירים וסטטיסטיקה של מסעדות. שמות פרטיים, טלפונים, מספרי כרטיס, אימיילים וקישורים לחשבונות פרטיים מוסרים לפני השמירה. רשומות ציבוריות אלו נשמרות ללא תלות במחיקת החשבונות הפרטיים אחרי 90 יום.",
       ],
       [
         "החשבון המשותף",
@@ -85,12 +97,16 @@ const PRIVACY: Record<Language, Doc> = {
         `השרת משתמש בכתובת ה-IP שלכם בזיכרון בלבד כדי לעצור הצפה של בקשות. ספק האחסון שלנו, ${link(RAILWAY, "Railway")}, עשוי לשמור יומני גישה רגילים לזמן קצר.`,
       ],
       [
+        "פרסומות",
+        "הגרסה הנוכחית אינה מציגה פרסומות ואינה כוללת רכיבי SDK של פרסום. בגרסאות עתידיות עשויות להתווסף פרסומות; לפני הפעלתן נעדכן מדיניות זו ואת הצהרות החנות.",
+      ],
+      [
         "בצ'אטים של בינה מלאכותית",
-        "כשאתם מבקשים מעוזר כמו Gemini לחלק חשבון עם Splittel, אנו מקבלים את המנות, המחירים והשמות שהוא שולח ויוצרים אותו סוג של חשבון משותף. מחירי מנות בלי שמות משמשים למדד מחירים ממוצע. אם מקשרים שם חשבון, אנו שומרים מזהה אקראי ואת החשבונות שנוצרו איתו.",
+        "כשאתם מבקשים מעוזר כמו Gemini לחלק חשבון עם Splittel, אנו מקבלים את המנות, המחירים והשמות שהוא שולח ויוצרים אותו סוג של חשבון משותף. מחירי מנות ומסעדות ציבוריים ללא שמות אישיים נשמרים במסד המחירים. אם מקשרים שם חשבון, אנו שומרים מזהה אקראי ואת החשבונות שנוצרו איתו.",
       ],
       [
         "מי מקבל מידע",
-        "רק השירותים שמפעילים את Splittel: ‏Railway (אחסון) ו-Google (קריאת התמונה). בלחיצה על כפתור WhatsApp נפתח WhatsApp עם הקישור בתוך ההודעה; מה שקורה אחר כך כפוף למדיניות שלו.",
+        "רק השירותים שמפעילים את Splittel: ‏Railway (אחסון) וספק מודל ה-AI (כיום Google, לקריאת התמונה). בלחיצה על כפתור WhatsApp נפתח WhatsApp עם הקישור בתוך ההודעה; מה שקורה אחר כך כפוף למדיניות שלו.",
       ],
       ["ילדים", "Splittel מיועדת למבוגרים ואינה פונה לילדים."],
       [
@@ -101,12 +117,16 @@ const PRIVACY: Record<Language, Doc> = {
   },
   ru: {
     title: "Политика конфиденциальности",
-    lead: "Относится к приложению Splittel для Android (com.andreizav.splittel), к этому сайту и к инструментам Splittel в чатах с ИИ. Коротко: без аккаунта, без рекламы, без аналитики, данные мы не продаём.",
+    lead: "Относится к приложению Splittel для Android (com.andreizav.splittel), к этому сайту и к инструментам Splittel в чатах с ИИ. Аккаунт не нужен, на первых этапах реклама не показывается (в будущих версиях реклама может появиться), личные данные мы не продаём.",
     sections: [
       [
         "Фото чека",
-        `Только когда вы снимаете или выбираете фото, оно по защищённому соединению уходит на наш сервер, а оттуда в Google Gemini API, который читает текст (${link(GEMINI, "условия Google")}). Google не использует фото для улучшения своих продуктов, но хранит запросы до 55 дней, чтобы находить злоупотребления. Если Gemini недоступен, фото читает сам сервер. Мы не сохраняем фото.`,
+        `Только когда вы снимаете или выбираете фото, оно по защищённому соединению уходит на наш сервер и читается AI-моделью (сейчас это Google Gemini API; ${link(GEMINI, "условия Google")}). Google не использует фото для улучшения своих продуктов, но хранит запросы до 55 дней, чтобы находить злоупотребления. Если модель недоступна, фото читает сам сервер. Наш сервер не сохраняет файл фотографии.`,
         "Перед съёмкой закройте номер карты, имя или телефон, если они напечатаны на чеке.",
+      ],
+      [
+        "Публичные данные чеков и цен",
+        "Неперсональные публичные сведения из чека — название заведения, город или адрес филиала (если напечатаны), дата и время чека, названия блюд, количество, цены, валюта и итоги — сохраняются в нашей базе данных для выборки и статистики цен в ресторанах. Имена людей, телефоны, номера карт, email, фискальные номера и связь с приватными счетами удаляются до записи. Эти обезличенные записи хранятся независимо от удаления приватных счетов через 90 дней.",
       ],
       [
         "Общий счёт",
@@ -123,12 +143,16 @@ const PRIVACY: Record<Language, Doc> = {
         `Сервер использует ваш IP-адрес только в памяти, чтобы остановить поток лишних запросов. Наш хостинг ${link(RAILWAY, "Railway")} может недолго хранить обычные журналы обращений.`,
       ],
       [
+        "Реклама",
+        "В текущей версии нет рекламы и рекламных SDK. В будущих версиях может появиться реклама; до её включения эта политика и анкеты в магазине приложений будут обновлены.",
+      ],
+      [
         "В чатах с ИИ",
-        "Когда вы просите помощника, например Gemini, разделить счёт через Splittel, мы получаем блюда, цены и имена, которые он передаёт, и создаём такой же общий счёт. Цены блюд без имён идут в индекс средних цен. Если вы привяжете там аккаунт, мы храним случайный идентификатор и счета, созданные с ним.",
+        "Когда вы просите помощника, например Gemini, разделить счёт через Splittel, мы получаем блюда, цены и имена, которые он передаёт, и создаём такой же общий счёт. Публичные цены блюд и заведений без личных имён сохраняются в базу цен. Если вы привяжете там аккаунт, мы храним случайный идентификатор и счета, созданные с ним.",
       ],
       [
         "Кто получает данные",
-        "Только сервисы, на которых работает Splittel: Railway (хостинг) и Google (чтение фото). По кнопке WhatsApp открывается WhatsApp со ссылкой в тексте; дальше действует его собственная политика.",
+        "Только сервисы, на которых работает Splittel: Railway (хостинг) и провайдер AI-модели (сейчас Google, для чтения фото). По кнопке WhatsApp открывается WhatsApp со ссылкой в тексте; дальше действует его собственная политика.",
       ],
       ["Дети", "Splittel рассчитан на взрослых и не предназначен для детей."],
       [

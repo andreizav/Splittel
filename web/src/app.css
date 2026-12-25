@@ -467,6 +467,19 @@ button.card.row {
   text-align: center;
   text-wrap: balance;
 }
+.home-foot {
+  margin-block-start: auto;
+  padding-block-start: 1.5rem;
+  color: var(--soft);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  text-align: center;
+  text-wrap: balance;
+}
+.home-foot a {
+  display: inline-block;
+  padding-block: 0.35rem;
+}
 
 /* ---------- reading the photo ---------- */
 .scan {

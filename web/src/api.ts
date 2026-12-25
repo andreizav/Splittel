@@ -38,6 +38,15 @@ const json = (method: string, data: unknown, key?: string): RequestInit => ({
   body: JSON.stringify(data),
 });
 
+export interface ReceiptMeta {
+  scanId?: string;
+  receiptDate?: string;
+  receiptTime?: string;
+  venueCity?: string;
+  venueAddress?: string;
+  ocrEngine?: "gemini" | "tesseract" | "manual";
+}
+
 export interface Scanned {
   title: string;
   currency: string;
@@ -45,6 +54,7 @@ export interface Scanned {
   extra: number;
   total: number;
   rough: boolean;
+  meta?: ReceiptMeta;
 }
 
 export const api = {

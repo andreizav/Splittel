@@ -122,6 +122,9 @@ describe("The site and the app: pages, shared bills, live changes", () => {
       const privacy = (await request(server).get("/privacy?lang=en")).text;
       expect(privacy).toContain("Google Gemini");
       expect(privacy).toContain("90 days");
+      expect(privacy).toContain("Public receipt and menu prices");
+      expect(privacy).toContain("Future versions may introduce advertising");
+      expect(privacy).not.toContain("no ads, no analytics");
     });
 
     it("serves what an installed app needs", async () => {
@@ -179,6 +182,47 @@ describe("The site and the app: pages, shared bills, live changes", () => {
       await request(server).delete(`/api/bills/${bill.id}`).set("X-Bill-Key", key).expect(204);
       await request(server).get(`/api/bills/${bill.id}`).expect(404);
       await op(bill.id, { type: "join", name: "Late" }).expect(404);
+    });
+
+    it("records, updates and detaches public restaurant prices on bill lifecycle", async () => {
+      const { bill, key } = await create({
+        title: "Catalog Bistro",
+        meta: {
+          receiptDate: "2026-12-20",
+          receiptTime: "19:45",
+          venueCity: "Haifa",
+          venueAddress: "Ben Gurion 12",
+          ocrEngine: "gemini",
+        },
+      });
+      let prices = await runtime.priceCatalog.queryPrices({ restaurant: "Catalog Bistro", city: "Haifa" });
+      expect(prices.some((p) => p.item_name === "Beer" && p.avg_unit_price_minor === 2900)).toBe(true);
+
+      await op(
+        bill.id,
+        {
+          type: "edit",
+          edit: {
+            items: [
+              { id: "1", name: "Hummus", qty: 1, price: 4500 },
+              { id: "2", name: "Beer", qty: 3, price: 9000 },
+            ],
+          },
+        },
+        key
+      ).expect(200);
+      prices = await runtime.priceCatalog.queryPrices({ restaurant: "Catalog Bistro", dish: "Beer" });
+      expect(prices[0]).toMatchObject({
+        venue_city: "Haifa",
+        avg_unit_price_minor: 3000,
+        last_receipt_date: "2026-12-20",
+      });
+
+      await request(server).delete(`/api/bills/${bill.id}`).set("X-Bill-Key", key).expect(204);
+      prices = await runtime.priceCatalog.queryPrices({ restaurant: "Catalog Bistro", dish: "Beer" });
+      expect(prices).toHaveLength(1);
+      const stored = (await runtime.priceCatalog.listReceipts()).find((r) => r.restaurant_name === "Catalog Bistro");
+      expect(stored?.source_ref_hash).toBeNull();
     });
 
     it("rejects nonsense", async () => {
