@@ -46,3 +46,8 @@ pnpm build
 Настройки перечислены в [`.env.example`](.env.example). На сервере нужны `DATABASE_URL`, `GEMINI_API_KEY` и `JWT_SECRET`.
 
 Иконки рисует `node scripts/make-icons.mjs`.
+
+## Выпуск
+
+- **Сайт:** закоммитить изменения и запустить `scripts/deploy.sh`. Railway не связан с GitHub, один push на сервере ничего не меняет.
+- **Android:** приложение показывает сайт, поэтому новый файл нужен только при смене значка, адреса или ключей: поднять `versionCode` и `versionName` в `android/app/build.gradle`, запустить `scripts/build-android.sh`, загрузить `~/Documents/splittel-play/splittel-<версия>.aab` в Play Console. Ключ загрузки хранится там же, в Git его нет.
